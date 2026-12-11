@@ -1710,6 +1710,28 @@ export const styles = {
     letterSpacing: "0.08em",
     color: GREEN,
   },
+  // The same caption as eventSectionLabel, made into the button that folds
+  // the section: the full-width rule and the green capitals stay, so it
+  // still reads as a heading, with a chevron saying it opens.
+  eventSectionToggle: {
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    width: "100%",
+    padding: "14px 0 0",
+    borderTop: "1px solid var(--divider)",
+    borderLeft: "none",
+    borderRight: "none",
+    borderBottom: "none",
+    background: "transparent",
+    fontSize: 14,
+    fontWeight: 800,
+    textTransform: "uppercase",
+    letterSpacing: "0.08em",
+    color: GREEN,
+    cursor: "pointer",
+    textAlign: "left",
+  },
   // One collapsible control in the advanced form (picture, move). Closed it
   // wears the share buttons' look -- green tint, green rule, green label --
   // so every button in the form is one kind of thing and the fields are
@@ -2156,6 +2178,9 @@ export const styles = {
   commentsHeaderRow: {
     display: "flex",
     alignItems: "center",
+    // Three buttons now (komentarji, Kva rabmo, Rezerviraj sedež), which do
+    // not fit side by side on a narrow phone; wrapping beats overflowing.
+    flexWrap: "wrap",
     gap: 8,
   },
   commentsToggle: {
@@ -2422,6 +2447,124 @@ export const styles = {
     fontSize: 11.5,
     fontWeight: 600,
     color: "var(--text-faint)",
+  },
+  // "Prevoz". Narrow: one or two digits, and every pixel it does not take
+  // is the car's name on a phone.
+  carSeatsInput: {
+    ...inputSmallStyle,
+    flex: "0 0 56px",
+    width: 56,
+    padding: "7px 6px",
+    fontSize: 13,
+    textAlign: "center",
+  },
+  carsList: {
+    display: "flex",
+    flexDirection: "column",
+    gap: 10,
+    maxHeight: 360,
+    overflowY: "auto",
+  },
+  carBlock: {
+    display: "flex",
+    flexDirection: "column",
+    gap: 4,
+    padding: "8px 10px",
+    borderRadius: 10,
+    border: "1px solid var(--border)",
+  },
+  carHeader: {
+    display: "flex",
+    alignItems: "center",
+    gap: 6,
+    color: "var(--text-heading)",
+  },
+  carName: {
+    flex: 1,
+    minWidth: 0,
+    fontSize: 13,
+    fontWeight: 700,
+    overflowWrap: "anywhere",
+  },
+  // Green while there is room, faint once full: the eye should find the
+  // cars it can still get into.
+  carCount: (full) => ({
+    flexShrink: 0,
+    fontSize: 11.5,
+    fontWeight: 700,
+    color: full ? "var(--text-faint)" : GREEN,
+  }),
+  seatRow: {
+    display: "flex",
+    alignItems: "center",
+    gap: 8,
+    minHeight: 30,
+  },
+  // Dashed like the "Dodaj kategorijo" pill: an empty place that is also
+  // the button that fills it.
+  seatFree: {
+    // Takes the row's slack, leaving "Dodaj ročno" small on the right.
+    flex: 1,
+    minWidth: 0,
+    display: "flex",
+    alignItems: "center",
+    gap: 6,
+    minHeight: 30,
+    padding: "0 10px",
+    fontSize: 12,
+    fontWeight: 700,
+    color: GREEN,
+    background: "transparent",
+    border: `1px dashed ${GREEN}`,
+    borderRadius: 8,
+    cursor: "pointer",
+    textAlign: "left",
+  },
+  // Takes the row's slack, which pushes Izstopi / × to the right edge.
+  seatName: {
+    flex: 1,
+    minWidth: 0,
+    fontSize: 13,
+    color: "var(--text)",
+    overflowWrap: "anywhere",
+  },
+  // Small and quiet beside the seat's own button: the usual way in is taking
+  // the seat yourself, this is for the friend who never installed the app.
+  seatManual: {
+    flexShrink: 0,
+    minHeight: 30,
+    padding: "0 9px",
+    fontSize: 11,
+    fontWeight: 700,
+    color: "var(--text-secondary)",
+    background: "transparent",
+    border: "1px solid var(--border)",
+    borderRadius: 8,
+    cursor: "pointer",
+    whiteSpace: "nowrap",
+  },
+  seatGuestTag: {
+    fontSize: 11,
+    fontStyle: "italic",
+    color: "var(--text-faint)",
+  },
+  seatFreeText: {
+    flex: 1,
+    fontSize: 12,
+    fontStyle: "italic",
+    color: "var(--text-faint)",
+    paddingLeft: 2,
+  },
+  seatLeave: {
+    flexShrink: 0,
+    padding: "4px 10px",
+    fontSize: 11.5,
+    fontWeight: 700,
+    color: "var(--text-secondary)",
+    background: "var(--card-bg)",
+    border: "1px solid var(--border)",
+    borderRadius: 8,
+    cursor: "pointer",
   },
   // Sits inside the day list, so it reads as the list continuing rather
   // than as a control belonging to the page around it.

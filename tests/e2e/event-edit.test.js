@@ -292,6 +292,9 @@ async function runTest(name, fn) {
       await page.waitForTimeout(300);
       await page.click("text=Napredno urejanje");
       await page.waitForTimeout(200);
+      // "Dodatno" opens folded.
+      await page.click("button[aria-expanded=false] >> text=Dodatno");
+      await page.waitForTimeout(200);
       await page.click("text=Deli dogodek");
 
       // The button confirms in place...
@@ -378,6 +381,8 @@ async function runTest(name, fn) {
       await page.waitForTimeout(300);
       await page.click("text=Napredno urejanje");
       await page.waitForTimeout(200);
+      await page.click("button[aria-expanded=false] >> text=Dodatno");
+      await page.waitForTimeout(200);
       await page.click("text=Deli sliko");
 
       // The sheet opens immediately with a "rendering" line, then swaps in the
@@ -420,6 +425,58 @@ async function runTest(name, fn) {
       await page.waitForTimeout(200);
       assert.equal(await preview.count(), 0, "preview sheet should close");
       await context.close();
+    });
+
+    await runTest("'Rezerviraj sedež': taking a seat, then moving to another car", async () => {
+      const page = await browser.newPage({ viewport: { width: 480, height: 900 } });
+      const today = localToday();
+      // Golf has one of its two seats taken by Ana; Kombi is empty.
+      await mockKvStore(page, [
+        eventRow(today, "555555", { title: "Izlet", duration: "09:00–18:00", transport: true }),
+        { key: `avail:${today}:__car__555555:1`, value: JSON.stringify({ name: "Golf", seats: 2 }) },
+        { key: `avail:${today}:__car__555555:2`, value: JSON.stringify({ name: "Kombi", seats: 3 }) },
+        { key: `avail:${today}:__seat__555555:Ana`, value: JSON.stringify({ car: "1", at: 1 }) },
+      ]);
+      await loginAsThrowawayUser(page, server.url);
+      await openToday(page);
+      const day = page.locator(`#day-${today}`);
+
+      // One free seat in Golf, three in Kombi.
+      const toggle = day.getByRole("button", { name: /Rezerviraj sedež \(4\)/ });
+      await toggle.first().click();
+      await day.locator("text=Golf >> visible=true").first().waitFor();
+
+      const freeButtons = day.locator("button:visible", { hasText: "Prosto – prisedi" });
+      assert.equal(await freeButtons.count(), 4, "four free seats across both cars");
+      await freeButtons.first().click(); // Golf's last seat
+      await day.locator("text=Izstopi >> visible=true").first().waitFor();
+      assert.equal(await day.locator("text=2/2 >> visible=true").count(), 1, "Golf is now full");
+
+      // Moving: the free seats are now offered as "presedi se".
+      const moveButtons = day.locator("button:visible", { hasText: "Prosto – presedi se sem" });
+      assert.equal(await moveButtons.count(), 3, "only Kombi has room");
+      await moveButtons.first().click();
+      await page.waitForTimeout(200);
+      assert.equal(await day.locator("text=1/2 >> visible=true").count(), 1, "left Golf");
+      assert.equal(await day.locator("text=1/3 >> visible=true").count(), 1, "sat in Kombi");
+      assert.equal(await day.locator("text=Izstopi >> visible=true").count(), 1, "in exactly one car");
+
+      // Somebody without the app, typed into Kombi by hand.
+      await day.locator("button:visible", { hasText: "Dodaj ročno" }).last().click();
+      await day.locator('input[placeholder="Ime osebe"]').fill("Babi");
+      await day.locator('button[aria-label="Dodaj osebo"]').click();
+      await day.locator("text=Babi >> visible=true").first().waitFor();
+      assert.equal(await day.locator("text=· ročno >> visible=true").count(), 1, "tagged as typed in");
+      assert.equal(await day.locator("text=2/3 >> visible=true").count(), 1, "takes a Kombi seat");
+
+      // Renaming a car keeps everyone in it.
+      await day.locator('button[aria-label="Preimenuj avto Kombi"]:visible').click();
+      await day.locator('input[placeholder="Ime avta"]:visible').last().fill("Kombi od Ane");
+      await day.locator('button[aria-label="Shrani ime avta"]').click();
+      await day.locator("text=Kombi od Ane >> visible=true").first().waitFor();
+      assert.equal(await day.locator("text=2/3 >> visible=true").count(), 1, "riders stay after rename");
+
+      await page.close();
     });
   } finally {
     await browser.close();

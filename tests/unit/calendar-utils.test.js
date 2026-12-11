@@ -510,3 +510,85 @@ test("decodeEvent: place, and none on events saved before it existed", () => {
   );
   assert.equal(m.decodeEvent(JSON.stringify({ title: "Pivo" }), "1").place, "");
 });
+
+test("carKey/parseCarPerson: round trip", () => {
+  const key = m.carKey("2026-12-20", "1700000000000", "1700000000123");
+  assert.equal(key, "avail:2026-12-20:__car__1700000000000:1700000000123");
+  assert.deepEqual(m.parseCarPerson(m.personFromKey(key)), {
+    eventId: "1700000000000",
+    carId: "1700000000123",
+  });
+});
+
+test("seatKey/parseSeatPerson: a name with a colon and č survives", () => {
+  // The person sits in the key, and parseMarkedPerson splits on the last
+  // colon -- unencoded, "Žiga: šofer" would come back as a different event id.
+  const key = m.seatKey("2026-12-20", "1700000000000", "Žiga: šofer Čeh");
+  assert.equal(m.isoFromKey(key), "2026-12-20");
+  assert.deepEqual(m.parseSeatPerson(m.personFromKey(key)), {
+    eventId: "1700000000000",
+    person: "Žiga: šofer Čeh",
+  });
+});
+
+test("decodeCar: empty name rejected, seats clamped to 1..9", () => {
+  assert.equal(m.decodeCar(JSON.stringify({ name: "  ", seats: 4 }), "1"), null);
+  assert.equal(m.decodeCar("not json", "1"), null);
+  assert.equal(m.decodeCar(JSON.stringify({ name: "Golf", seats: 40 }), "1").seats, 9);
+  assert.equal(m.decodeCar(JSON.stringify({ name: "Golf", seats: 0 }), "1").seats, 1);
+  assert.equal(m.decodeCar(JSON.stringify({ name: "Golf", seats: "x" }), "1").seats, 1);
+  assert.deepEqual(m.decodeCar(m.encodeCar({ name: "Golf", seats: 5 }), "7"), {
+    id: "7",
+    name: "Golf",
+    seats: 5,
+  });
+});
+
+test("decodeSeat: needs a car id", () => {
+  assert.equal(m.decodeSeat(JSON.stringify({ at: 5 }), "Ana"), null);
+  assert.deepEqual(m.decodeSeat(m.encodeSeat({ car: "3", at: 5 }), "Ana"), {
+    person: "Ana",
+    car: "3",
+    at: 5,
+    guest: false,
+  });
+});
+
+test("seats typed in by hand: guest flag round-trips and is listed per car", () => {
+  const raw = m.encodeSeat({ car: "3", at: 5, guest: true });
+  assert.equal(m.decodeSeat(raw, "Babi").guest, true);
+  // An ordinary seat writes no flag at all.
+  assert.equal(JSON.parse(m.encodeSeat({ car: "3", at: 5 })).guest, undefined);
+  const [car] = m.carsWithSeats(
+    [{ id: "3", name: "Golf", seats: 4 }],
+    [
+      { person: "Ana", car: "3", at: 1, guest: false },
+      { person: "Babi", car: "3", at: 2, guest: true },
+    ]
+  );
+  assert.deepEqual(car.riders, ["Ana", "Babi"]);
+  assert.deepEqual(car.guests, ["Babi"]);
+});
+
+test("carsWithSeats: riders by arrival, orphans dropped, overflow kept", () => {
+  const cars = [
+    { id: "20", name: "Drugi", seats: 1 },
+    { id: "10", name: "Prvi", seats: 3 },
+  ];
+  const seats = [
+    { person: "Bor", car: "10", at: 300 },
+    { person: "Ana", car: "10", at: 100 },
+    { person: "Cene", car: "99", at: 50 }, // car deleted mid-tap
+    { person: "Dan", car: "20", at: 10 },
+    { person: "Eva", car: "20", at: 11 }, // raced Dan for the last seat
+  ];
+  const out = m.carsWithSeats(cars, seats);
+  assert.deepEqual(out.map((c) => c.id), ["10", "20"]);
+  assert.deepEqual(out[0].riders, ["Ana", "Bor"]);
+  assert.deepEqual(out[1].riders, ["Dan", "Eva"]);
+});
+
+test("decodeEvent: transport off on events saved before it existed", () => {
+  assert.equal(m.decodeEvent(JSON.stringify({ title: "x" }), "1").transport, false);
+  assert.equal(m.decodeEvent(JSON.stringify({ title: "x", transport: true }), "1").transport, true);
+});

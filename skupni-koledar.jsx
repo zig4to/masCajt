@@ -30,6 +30,7 @@ import {
   Link,
   FolderDown,
   ListChecks,
+  Car,
   Mountain,
   Megaphone,
   RefreshCw,
@@ -803,6 +804,8 @@ export function decodeEvent(raw, id) {
       // existed included: the button used to be on every event, and the
       // point of making it a setting was that it should not be.
       checklist: parsed.checklist === true,
+      // "Prevoz": off unless asked for, the same as the list above.
+      transport: parsed.transport === true,
       duration: parsed.duration || "",
       createdBy: parsed.createdBy || "",
       attendees: Array.isArray(parsed.attendees) ? parsed.attendees : [],
@@ -1171,6 +1174,102 @@ export function needTabs(needs, cats) {
 export function activeTabId(chosen, tabs) {
   if (chosen != null && tabs.some((t) => t.id === chosen)) return chosen;
   return tabs.length ? tabs[0].id : "";
+}
+
+// "Prevoz" -- who rides in which car. Cars are rows of their own for the
+// same reason needs are: two people adding a car at once must both land.
+// No driver is recorded; whoever drives takes a seat like everybody else,
+// so `seats` is the whole car, not the passengers on top of a driver.
+const CAR_MARKER = "__car__";
+const SEAT_MARKER = "__seat__";
+export const MAX_CAR_SEATS = 9;
+
+export function carKey(iso, eventId, carId) {
+  return `avail:${iso}:${CAR_MARKER}${eventId}:${carId}`;
+}
+
+export function parseCarPerson(person) {
+  const parsed = parseMarkedPerson(person, CAR_MARKER);
+  return parsed && { eventId: parsed.ownerId, carId: parsed.itemId };
+}
+
+export function encodeCar(car) {
+  return JSON.stringify({ name: car.name, seats: car.seats });
+}
+
+// Clamped rather than rejected: a seat count somebody fat-fingered to 40
+// still describes a real car the group is counting on, and dropping the
+// whole row would lose the people already sitting in it.
+export function decodeCar(raw, id) {
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed.name !== "string" || !parsed.name.trim()) return null;
+    const n = Math.round(Number(parsed.seats));
+    const seats = Number.isFinite(n) ? Math.min(MAX_CAR_SEATS, Math.max(1, n)) : 1;
+    return { id, name: parsed.name, seats };
+  } catch (e) {
+    return null;
+  }
+}
+
+export function sortCars(list) {
+  return [...list].sort((a, b) => Number(a.id) - Number(b.id) || a.id.localeCompare(b.id));
+}
+
+// One row per person per event, with the person *in the key*. That is what
+// makes "one car at a time" hold even when two taps race: moving to another
+// car is an upsert of the same row, never a delete here plus an insert
+// there that could leave somebody in both. The name is URI-encoded because
+// names can hold a colon, and parseMarkedPerson splits on the last one.
+export function seatKey(iso, eventId, person) {
+  return `avail:${iso}:${SEAT_MARKER}${eventId}:${encodeURIComponent(person)}`;
+}
+
+export function parseSeatPerson(person) {
+  const parsed = parseMarkedPerson(person, SEAT_MARKER);
+  if (!parsed) return null;
+  try {
+    return { eventId: parsed.ownerId, person: decodeURIComponent(parsed.itemId) };
+  } catch (e) {
+    return null;
+  }
+}
+
+// `guest` marks a name typed in by hand for somebody without the app; left
+// out of the row entirely otherwise, so ordinary seats stay as they were.
+export function encodeSeat(seat) {
+  return JSON.stringify(
+    seat.guest ? { car: seat.car, at: seat.at || 0, guest: true } : { car: seat.car, at: seat.at || 0 }
+  );
+}
+
+export function decodeSeat(raw, person) {
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed.car !== "string" || !parsed.car) return null;
+    return { person, car: parsed.car, at: Number(parsed.at) || 0, guest: parsed.guest === true };
+  } catch (e) {
+    return null;
+  }
+}
+
+// Each car with whoever sits in it, first to sit down first. A seat whose
+// car is gone (deleted while somebody was mid-tap) is dropped rather than
+// shown, and two people racing for the last place both stay in: the car
+// then reads as over-full, which the group can sort out out loud, instead
+// of one of them being quietly thrown out.
+export function carsWithSeats(cars, seats) {
+  return sortCars(cars).map((car) => {
+    const inCar = seats
+      .filter((s) => s.car === car.id)
+      .sort((a, b) => a.at - b.at || a.person.localeCompare(b.person));
+    return {
+      ...car,
+      riders: inCar.map((s) => s.person),
+      // The ones typed in by hand, for the "ročno" tag beside their name.
+      guests: inCar.filter((s) => s.guest).map((s) => s.person),
+    };
+  });
 }
 
 // Straight off a phone a photo is 3-5 MB, and every archive view pulls all of
@@ -1635,6 +1734,14 @@ export function archiveInitialLower(today) {
 // generate it, so it is updated by hand -- and pruned by hand too, or it
 // grows past the point where anybody reads it.
 const CHANGELOG = [
+  {
+    date: "2026-12-11",
+    items: [
+      "Prevoz: v naprednem urejanju dogodka je nova kljukica Prevoz",
+      "Na kartici se pokaže gumb Rezerviraj sedež – vsak lahko doda avto z imenom in številom sedežev",
+      "S klikom na prost sedež se prijaviš v avto, presedeš se lahko v drugega",
+    ],
+  },
   {
     date: "2026-10-18",
     items: [
@@ -2858,6 +2965,7 @@ export default function App() {
   const [eventImageDraft, setEventImageDraft] = useState("");
   const [eventImageUploading, setEventImageUploading] = useState(false);
   const [eventChecklistDraft, setEventChecklistDraft] = useState(false);
+  const [eventTransportDraft, setEventTransportDraft] = useState(false);
   // The day this event should end up on. Starts as the day it is already on,
   // so leaving the field alone is the same as not moving it.
   const [eventDateDraft, setEventDateDraft] = useState("");
@@ -2881,6 +2989,9 @@ export default function App() {
   // The (i) beside "Kva rabmo" in the advanced form: whether its line of
   // explanation is unfolded under the row.
   const [showChecklistInfo, setShowChecklistInfo] = useState(false);
+  const [showTransportInfo, setShowTransportInfo] = useState(false);
+  // Whether the "Dodatno" section of the advanced form is unfolded.
+  const [showEventExtras, setShowEventExtras] = useState(false);
   const [eventStartDraft, setEventStartDraft] = useState("");
   const [eventEndDraft, setEventEndDraft] = useState("");
   // Id of the event whose share link was just copied -- flips the button label
@@ -2903,6 +3014,9 @@ export default function App() {
   const [dayNeeds, setDayNeeds] = useState({});
   // That list's tabs, same key again: "iso:eventId" -> [category]
   const [dayCats, setDayCats] = useState({});
+  // "Prevoz", same key again: "iso:eventId" -> [car] and -> [seat]
+  const [dayCars, setDayCars] = useState({});
+  const [daySeats, setDaySeats] = useState({});
   // How many uploads are still in flight per event, so the strip can show
   // placeholders. A count and not a boolean: several files can be picked at
   // once and each finishes on its own.
@@ -2929,6 +3043,17 @@ export default function App() {
   // what to bring and the thread is where somebody says they cannot.
   const [openNeeds, setOpenNeeds] = useState(null);
   const [needDrafts, setNeedDrafts] = useState({});
+  // The open "Rezerviraj sedež" panel, and the half-typed new car per event
+  // as { name, seats }. Apart from openNeeds so both can be open at once.
+  const [openCars, setOpenCars] = useState(null);
+  const [carDrafts, setCarDrafts] = useState({});
+  // The free seat a name is being typed into for somebody without the app,
+  // as { group, carId, slot }, and what has been typed so far.
+  const [manualSeat, setManualSeat] = useState(null);
+  const [manualSeatDraft, setManualSeatDraft] = useState("");
+  // The car whose name is being changed, as { group, carId }, and the name.
+  const [renamingCar, setRenamingCar] = useState(null);
+  const [carNameDraft, setCarNameDraft] = useState("");
   // Which tab is open per list, and what is half-typed into each. Not stored
   // anywhere: which tab you are looking at is yours, and pushing it to
   // everyone else's screen would drag them off whatever they were reading.
@@ -3261,6 +3386,8 @@ export default function App() {
       const photos = {};
       const needs = {};
       const cats = {};
+      const cars = {};
+      const seats = {};
       const covers = {};
       for (const iso of days) {
         result[iso] = {};
@@ -3303,6 +3430,24 @@ export default function App() {
           if (cat) {
             const group = needGroup(iso, parsed.eventId);
             (cats[group] = cats[group] || []).push(cat);
+          }
+          continue;
+        }
+        if (person.startsWith(CAR_MARKER)) {
+          const parsed = parseCarPerson(person);
+          const car = parsed && decodeCar(row.value, parsed.carId);
+          if (car) {
+            const group = needGroup(iso, parsed.eventId);
+            (cars[group] = cars[group] || []).push(car);
+          }
+          continue;
+        }
+        if (person.startsWith(SEAT_MARKER)) {
+          const parsed = parseSeatPerson(person);
+          const seat = parsed && decodeSeat(row.value, parsed.person);
+          if (seat) {
+            const group = needGroup(iso, parsed.eventId);
+            (seats[group] = seats[group] || []).push(seat);
           }
           continue;
         }
@@ -3396,6 +3541,22 @@ export default function App() {
           if (!(iso in result)) kept[group] = list;
         }
         return { ...kept, ...cats };
+      });
+      setDayCars((prev) => {
+        const kept = {};
+        for (const [group, list] of Object.entries(prev)) {
+          const iso = group.slice(0, group.indexOf(":"));
+          if (!(iso in result)) kept[group] = list;
+        }
+        return { ...kept, ...cars };
+      });
+      setDaySeats((prev) => {
+        const kept = {};
+        for (const [group, list] of Object.entries(prev)) {
+          const iso = group.slice(0, group.indexOf(":"));
+          if (!(iso in result)) kept[group] = list;
+        }
+        return { ...kept, ...seats };
       });
       setMonthCovers((prev) => ({ ...prev, ...covers }));
       setError(null);
@@ -3664,6 +3825,41 @@ export default function App() {
                 ? list.map((n) => (n.id === need.id ? need : n))
                 : [...list, need];
               return { ...prev, [group]: sortNeeds(next) };
+            });
+            return;
+          }
+
+          if (person.startsWith(CAR_MARKER)) {
+            const parsed = parseCarPerson(person);
+            if (!parsed) return;
+            const group = needGroup(iso, parsed.eventId);
+            setDayCars((prev) => {
+              const list = prev[group] || [];
+              if (type === "DELETE") {
+                return { ...prev, [group]: list.filter((c) => c.id !== parsed.carId) };
+              }
+              const car = decodeCar(value, parsed.carId);
+              if (!car) return prev;
+              const next = list.some((c) => c.id === car.id)
+                ? list.map((c) => (c.id === car.id ? car : c))
+                : [...list, car];
+              return { ...prev, [group]: sortCars(next) };
+            });
+            return;
+          }
+
+          if (person.startsWith(SEAT_MARKER)) {
+            const parsed = parseSeatPerson(person);
+            if (!parsed) return;
+            const group = needGroup(iso, parsed.eventId);
+            setDaySeats((prev) => {
+              // Keyed by person, so whatever arrives replaces that person's
+              // seat outright -- which is also how a move between cars lands.
+              const rest = (prev[group] || []).filter((s) => s.person !== parsed.person);
+              if (type === "DELETE") return { ...prev, [group]: rest };
+              const seat = decodeSeat(value, parsed.person);
+              if (!seat) return prev;
+              return { ...prev, [group]: [...rest, seat] };
             });
             return;
           }
@@ -4143,6 +4339,7 @@ export default function App() {
     setEventLinkDraft(existing?.link || "");
     setEventImageDraft(existing?.image || "");
     setEventChecklistDraft(!!existing?.checklist);
+    setEventTransportDraft(!!existing?.transport);
     setEventDateDraft(iso);
     // Opened only when there is a past move to show; the date itself always
     // starts on the day the event currently sits on.
@@ -4154,6 +4351,7 @@ export default function App() {
     // the same way every time -- one that sometimes opens long and sometimes
     // short means reading it before you can use it.
     setEventFormMode("quick");
+    setShowEventExtras(false);
     setCopiedEventId(null);
     const { start, end } = splitDuration(existing?.duration || "");
     setEventStartDraft(start);
@@ -4176,6 +4374,7 @@ export default function App() {
     setEventMoveSilentDraft(false);
     setEventMoveHideBannerDraft(false);
     setEventFormMode("quick");
+    setShowEventExtras(false);
     setCopiedEventId(null);
     closeShareImage();
     setEventStartDraft("");
@@ -4365,8 +4564,16 @@ export default function App() {
     const photos = dayPhotos[photoGroup(fromIso, event.id)] || [];
     const needs = dayNeeds[needGroup(fromIso, event.id)] || [];
     const cats = dayCats[needGroup(fromIso, event.id)] || [];
+    const cars = dayCars[needGroup(fromIso, event.id)] || [];
+    const seats = daySeats[needGroup(fromIso, event.id)] || [];
 
     await window.storage.set(eventKey(toIso, event.id), encodeEvent(event), true);
+    for (const c of cars) {
+      await window.storage.set(carKey(toIso, event.id, c.id), encodeCar(c), true);
+    }
+    for (const s of seats) {
+      await window.storage.set(seatKey(toIso, event.id, s.person), encodeSeat(s), true);
+    }
     for (const { kind, list } of threads) {
       for (const c of list) {
         await window.storage.set(
@@ -4405,6 +4612,12 @@ export default function App() {
     for (const c of cats) {
       await window.storage.delete(categoryKey(fromIso, event.id, c.id), true);
     }
+    for (const c of cars) {
+      await window.storage.delete(carKey(fromIso, event.id, c.id), true);
+    }
+    for (const s of seats) {
+      await window.storage.delete(seatKey(fromIso, event.id, s.person), true);
+    }
 
     // The local copies follow, so the move shows without a reload.
     setDayComments((prev) => {
@@ -4431,6 +4644,18 @@ export default function App() {
       const next = { ...prev };
       delete next[needGroup(fromIso, event.id)];
       if (cats.length) next[needGroup(toIso, event.id)] = cats;
+      return next;
+    });
+    setDayCars((prev) => {
+      const next = { ...prev };
+      delete next[needGroup(fromIso, event.id)];
+      if (cars.length) next[needGroup(toIso, event.id)] = cars;
+      return next;
+    });
+    setDaySeats((prev) => {
+      const next = { ...prev };
+      delete next[needGroup(fromIso, event.id)];
+      if (seats.length) next[needGroup(toIso, event.id)] = seats;
       return next;
     });
   }
@@ -4462,6 +4687,7 @@ export default function App() {
       link: safeEventLink(eventLinkDraft),
       image: eventImageDraft,
       checklist: eventChecklistDraft,
+      transport: eventTransportDraft,
       duration,
       createdBy: existing?.createdBy || name,
       attendees: existing?.attendees || [],
@@ -4528,6 +4754,12 @@ export default function App() {
     for (const c of dayCats[needGroup(iso, eventId)] || []) {
       keys.push(categoryKey(iso, eventId, c.id));
     }
+    for (const c of dayCars[needGroup(iso, eventId)] || []) {
+      keys.push(carKey(iso, eventId, c.id));
+    }
+    for (const s of daySeats[needGroup(iso, eventId)] || []) {
+      keys.push(seatKey(iso, eventId, s.person));
+    }
     return keys;
   }
 
@@ -4544,6 +4776,8 @@ export default function App() {
     setDayPhotos((prev) => omitKey(prev, photoGroup(iso, id)));
     setDayNeeds((prev) => omitKey(prev, needGroup(iso, id)));
     setDayCats((prev) => omitKey(prev, needGroup(iso, id)));
+    setDayCars((prev) => omitKey(prev, needGroup(iso, id)));
+    setDaySeats((prev) => omitKey(prev, needGroup(iso, id)));
     setEditingEvent(null);
     try {
       await window.storage.delete(eventKey(iso, id), true);
@@ -4775,6 +5009,127 @@ export default function App() {
       await window.storage.delete(needKey(iso, eventId, needId), true);
     } catch (e) {
       setError("Stvari ni bilo mogoče izbrisati. Poskusi znova.");
+      loadAllData();
+    }
+  }
+
+  // "Prevoz". Anyone may add a car, take a seat, clear anybody's seat or
+  // delete a car -- like the list above, the cars belong to the outing, and
+  // whoever is sorting out the lifts on the day has to be able to fix it.
+  async function addCar(iso, eventId) {
+    const group = needGroup(iso, eventId);
+    const draft = carDrafts[group] || {};
+    const carName = (draft.name || "").trim();
+    if (!carName || !name) return;
+    const seats = Math.min(MAX_CAR_SEATS, Math.max(1, Math.round(Number(draft.seats) || 4)));
+    const car = { id: String(Date.now()), name: carName, seats };
+    setDayCars((prev) => ({ ...prev, [group]: sortCars([...(prev[group] || []), car]) }));
+    setCarDrafts((prev) => ({ ...prev, [group]: { name: "", seats: draft.seats } }));
+    try {
+      await window.storage.set(carKey(iso, eventId, car.id), encodeCar(car), true);
+    } catch (e) {
+      setError("Avta ni bilo mogoče dodati. Poskusi znova.");
+      loadAllData();
+    }
+  }
+
+  // Sitting down in another car is the same write as the first one: the
+  // row is keyed by you, so it moves you rather than adding a second seat.
+  async function takeSeat(iso, eventId, carId) {
+    if (!name) return;
+    const group = needGroup(iso, eventId);
+    const seat = { person: name, car: carId, at: Date.now() };
+    setDaySeats((prev) => ({
+      ...prev,
+      [group]: [...(prev[group] || []).filter((s) => s.person !== name), seat],
+    }));
+    try {
+      await window.storage.set(seatKey(iso, eventId, name), encodeSeat(seat), true);
+    } catch (e) {
+      setError("Sedeža ni bilo mogoče rezervirati. Poskusi znova.");
+      loadAllData();
+    }
+  }
+
+  // Only the name changes; the seat count is written back as it was. The
+  // seats point at the car's id, so everyone sitting in it stays put.
+  async function renameCar(iso, eventId, car) {
+    const newName = carNameDraft.trim();
+    if (!newName) return;
+    setRenamingCar(null);
+    if (newName === car.name) return;
+    const group = needGroup(iso, eventId);
+    const next = { id: car.id, name: newName, seats: car.seats };
+    setDayCars((prev) => ({
+      ...prev,
+      [group]: (prev[group] || []).map((c) => (c.id === car.id ? next : c)),
+    }));
+    try {
+      await window.storage.set(carKey(iso, eventId, car.id), encodeCar(next), true);
+    } catch (e) {
+      setError("Imena avta ni bilo mogoče spremeniti. Poskusi znova.");
+      loadAllData();
+    }
+  }
+
+  // Somebody without the app, seated by whoever typed their name. The same
+  // row as anyone else's seat, keyed by that name, plus a flag so the panel
+  // can say it was written in by hand. Refused if the name already sits in
+  // one of the cars: keyed by name, it would silently move that person.
+  async function addGuestSeat(iso, eventId, carId) {
+    const guest = manualSeatDraft.trim();
+    if (!guest || !name) return;
+    const group = needGroup(iso, eventId);
+    if ((daySeats[group] || []).some((s) => s.person === guest)) {
+      setError(`${guest} že sedi v enem od avtov.`);
+      return;
+    }
+    const seat = { person: guest, car: carId, at: Date.now(), guest: true };
+    setDaySeats((prev) => ({ ...prev, [group]: [...(prev[group] || []), seat] }));
+    setManualSeat(null);
+    setManualSeatDraft("");
+    try {
+      await window.storage.set(seatKey(iso, eventId, guest), encodeSeat(seat), true);
+    } catch (e) {
+      setError("Osebe ni bilo mogoče dodati. Poskusi znova.");
+      loadAllData();
+    }
+  }
+
+  async function leaveSeat(iso, eventId, person) {
+    const group = needGroup(iso, eventId);
+    setDaySeats((prev) => ({
+      ...prev,
+      [group]: (prev[group] || []).filter((s) => s.person !== person),
+    }));
+    try {
+      await window.storage.delete(seatKey(iso, eventId, person), true);
+    } catch (e) {
+      setError("Sedeža ni bilo mogoče sprostiti. Poskusi znova.");
+      loadAllData();
+    }
+  }
+
+  // The car's own row goes last, so a failure part-way leaves a car with
+  // fewer people in it rather than people sitting in a car nobody can see.
+  async function deleteCar(iso, eventId, carId) {
+    const group = needGroup(iso, eventId);
+    const riders = (daySeats[group] || []).filter((s) => s.car === carId);
+    setDayCars((prev) => ({
+      ...prev,
+      [group]: (prev[group] || []).filter((c) => c.id !== carId),
+    }));
+    setDaySeats((prev) => ({
+      ...prev,
+      [group]: (prev[group] || []).filter((s) => s.car !== carId),
+    }));
+    try {
+      for (const s of riders) {
+        await window.storage.delete(seatKey(iso, eventId, s.person), true);
+      }
+      await window.storage.delete(carKey(iso, eventId, carId), true);
+    } catch (e) {
+      setError("Avta ni bilo mogoče izbrisati. Poskusi znova.");
       loadAllData();
     }
   }
@@ -6453,6 +6808,247 @@ export default function App() {
     );
   }
 
+  // "Rezerviraj sedež": the cars going and who sits in which. A seat is a row
+  // of its own on screen -- a free one is the button that takes it -- so the
+  // panel reads as the car itself rather than as a count to work out.
+  function renderCarsPanel(iso, eventId) {
+    const group = needGroup(iso, eventId);
+    const cars = carsWithSeats(dayCars[group] || [], daySeats[group] || []);
+    const draft = carDrafts[group] || {};
+    const draftName = draft.name || "";
+    const draftSeats = draft.seats ?? 4;
+    const mine = cars.find((c) => c.riders.includes(name));
+    const setDraft = (patch) =>
+      setCarDrafts((prev) => ({ ...prev, [group]: { ...(prev[group] || {}), ...patch } }));
+
+    return (
+      <div style={styles.commentsPanel}>
+        {/* Above the cars for the same reason the list's box is above the
+            list: it stays in reach however many cars pile up under it. */}
+        <div style={styles.commentForm}>
+          <input
+            style={styles.commentInput}
+            placeholder="Ime avta"
+            value={draftName}
+            onChange={(e) => setDraft({ name: e.target.value })}
+            onKeyDown={(e) => e.key === "Enter" && addCar(iso, eventId)}
+          />
+          <input
+            style={styles.carSeatsInput}
+            type="number"
+            inputMode="numeric"
+            min={1}
+            max={MAX_CAR_SEATS}
+            value={draftSeats}
+            onChange={(e) => setDraft({ seats: e.target.value })}
+            onKeyDown={(e) => e.key === "Enter" && addCar(iso, eventId)}
+            aria-label="Število sedežev"
+            title="Število sedežev"
+          />
+          <button
+            style={{ ...styles.needAddButton, opacity: draftName.trim() ? 1 : 0.5 }}
+            disabled={!draftName.trim()}
+            onClick={() => addCar(iso, eventId)}
+            aria-label="Dodaj avto"
+            title="Dodaj avto"
+          >
+            <Plus size={16} />
+          </button>
+        </div>
+        {cars.length === 0 ? (
+          <div style={styles.commentsEmpty}>Še noben avto. Dodaj svojega zgoraj.</div>
+        ) : (
+          <div style={styles.carsList}>
+            {cars.map((car) => {
+              const taken = car.riders.length;
+              const full = taken >= car.seats;
+              // Over-full only after two people raced for the last seat;
+              // everyone still gets a row, so nobody vanishes from the car.
+              const slots = Math.max(car.seats, taken);
+              const inThisCar = mine && mine.id === car.id;
+              return (
+                <div key={car.id} style={styles.carBlock}>
+                  {renamingCar &&
+                  renamingCar.group === group &&
+                  renamingCar.carId === car.id ? (
+                    <div style={styles.carHeader}>
+                      <Car size={14} />
+                      <input
+                        autoFocus
+                        style={styles.commentInput}
+                        placeholder="Ime avta"
+                        value={carNameDraft}
+                        onChange={(e) => setCarNameDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") renameCar(iso, eventId, car);
+                          if (e.key === "Escape") setRenamingCar(null);
+                        }}
+                      />
+                      <button
+                        style={{
+                          ...styles.needAddButton,
+                          width: 30,
+                          height: 30,
+                          opacity: carNameDraft.trim() ? 1 : 0.5,
+                        }}
+                        disabled={!carNameDraft.trim()}
+                        onClick={() => renameCar(iso, eventId, car)}
+                        aria-label="Shrani ime avta"
+                        title="Shrani ime avta"
+                      >
+                        <Check size={15} />
+                      </button>
+                      <button
+                        style={styles.commentDelete}
+                        onClick={() => setRenamingCar(null)}
+                        aria-label="Prekliči"
+                        title="Prekliči"
+                      >
+                        <X size={14} />
+                      </button>
+                    </div>
+                  ) : (
+                  <div style={styles.carHeader}>
+                    <Car size={14} />
+                    <span style={styles.carName}>{car.name}</span>
+                    <span style={styles.carCount(full)}>
+                      {taken}/{car.seats}
+                    </span>
+                    <button
+                      style={styles.commentDelete}
+                      onClick={() => {
+                        setRenamingCar({ group, carId: car.id });
+                        setCarNameDraft(car.name);
+                      }}
+                      aria-label={`Preimenuj avto ${car.name}`}
+                      title="Uredi ime avta"
+                    >
+                      <Pencil size={12} />
+                    </button>
+                    <button
+                      style={styles.commentDelete}
+                      onClick={() => deleteCar(iso, eventId, car.id)}
+                      aria-label={`Izbriši avto ${car.name}`}
+                      title="Izbriši avto"
+                    >
+                      <Trash2 size={12} />
+                    </button>
+                  </div>
+                  )}
+                  {Array.from({ length: slots }, (_, i) => {
+                    const rider = car.riders[i];
+                    if (rider) {
+                      const guest = car.guests.includes(rider);
+                      const self = rider === name && !guest;
+                      return (
+                        <div key={`r-${rider}`} style={styles.seatRow}>
+                          <PersonChip
+                            name={rider}
+                            color={guest ? "var(--text-faint)" : personColors[rider] || GREEN}
+                            self={self}
+                          />
+                          {/* The chip alone is initials; in a car you need
+                              to know exactly who you are riding with. */}
+                          <span style={styles.seatName}>
+                            {rider}
+                            {guest && <span style={styles.seatGuestTag}> · ročno</span>}
+                          </span>
+                          <button
+                            style={self ? styles.seatLeave : styles.commentDelete}
+                            onClick={() => leaveSeat(iso, eventId, rider)}
+                            aria-label={self ? "Izstopi" : `Odstrani ${rider} iz avta`}
+                            title={self ? "Izstopi" : "Odstrani iz avta"}
+                          >
+                            {self ? "Izstopi" : <X size={13} />}
+                          </button>
+                        </div>
+                      );
+                    }
+                    // Typing a name in for somebody without the app. Only one
+                    // seat at a time can be in this state, the one pressed.
+                    const typing =
+                      manualSeat &&
+                      manualSeat.group === group &&
+                      manualSeat.carId === car.id &&
+                      manualSeat.slot === i;
+                    if (typing) {
+                      const commit = () => addGuestSeat(iso, eventId, car.id);
+                      return (
+                        <div key={`f-${i}`} style={styles.seatRow}>
+                          <input
+                            autoFocus
+                            style={styles.commentInput}
+                            placeholder="Ime osebe"
+                            value={manualSeatDraft}
+                            onChange={(e) => setManualSeatDraft(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") commit();
+                              if (e.key === "Escape") setManualSeat(null);
+                            }}
+                          />
+                          <button
+                            style={{
+                              ...styles.needAddButton,
+                              width: 30,
+                              height: 30,
+                              opacity: manualSeatDraft.trim() ? 1 : 0.5,
+                            }}
+                            disabled={!manualSeatDraft.trim()}
+                            onClick={commit}
+                            aria-label="Dodaj osebo"
+                            title="Dodaj osebo"
+                          >
+                            <Check size={15} />
+                          </button>
+                          <button
+                            style={styles.commentDelete}
+                            onClick={() => setManualSeat(null)}
+                            aria-label="Prekliči"
+                            title="Prekliči"
+                          >
+                            <X size={14} />
+                          </button>
+                        </div>
+                      );
+                    }
+                    return (
+                      <div key={`f-${i}`} style={styles.seatRow}>
+                        {/* A free seat in your own car is just room, not a
+                            button: pressing it would only move you one row
+                            down. */}
+                        {inThisCar ? (
+                          <span style={styles.seatFreeText}>Prosto</span>
+                        ) : (
+                          <button
+                            style={styles.seatFree}
+                            onClick={() => takeSeat(iso, eventId, car.id)}
+                          >
+                            <Plus size={13} />
+                            {mine ? "Prosto – presedi se sem" : "Prosto – prisedi"}
+                          </button>
+                        )}
+                        <button
+                          style={styles.seatManual}
+                          onClick={() => {
+                            setManualSeat({ group, carId: car.id, slot: i });
+                            setManualSeatDraft("");
+                          }}
+                          title="Vpiši ime nekoga, ki nima aplikacije"
+                        >
+                          Dodaj ročno
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    );
+  }
+
   // Shared between the mobile and desktop day-detail views: the day's group
   // events (a day can have several, oldest first) plus whichever one is
   // being created or edited. Only an event's creator can edit or delete it;
@@ -6601,7 +7197,27 @@ export default function App() {
 
           {eventFormMode === "advanced" && (
             <div style={styles.eventFields}>
-              <div style={styles.eventSectionLabel}>Dodatno</div>
+              {/* Folded by default: with Povezava, Kva rabmo, Prevoz, a
+                  picture, a move and sharing all in here, an open section
+                  pushed Shrani off a phone screen for somebody who only
+                  came to fix the time or the description. */}
+              <button
+                type="button"
+                style={styles.eventSectionToggle}
+                onClick={() => setShowEventExtras((open) => !open)}
+                aria-expanded={showEventExtras}
+              >
+                Dodatno
+                <ChevronRight
+                  size={16}
+                  style={{
+                    transform: showEventExtras ? "rotate(90deg)" : "none",
+                    transition: "transform 150ms ease",
+                  }}
+                />
+              </button>
+              {showEventExtras && (
+              <>
               <label style={styles.eventFieldLabel}>
                 Povezava
                 <input
@@ -6648,6 +7264,37 @@ export default function App() {
                     doda stvar, ki jo je treba prinesti, in označi, da jo
                     prinese sam – tako se vidi, kaj je že pokrito in kaj še
                     manjka.
+                  </p>
+                )}
+              </div>
+              <div style={styles.eventCheckGroup}>
+                <label style={styles.eventCheckRowTall}>
+                  <input
+                    type="checkbox"
+                    className="appCheck"
+                    checked={eventTransportDraft}
+                    onChange={(e) => setEventTransportDraft(e.target.checked)}
+                  />
+                  Prevoz
+                  <button
+                    type="button"
+                    style={styles.eventInfoButton(showTransportInfo)}
+                    aria-label="Kaj je Prevoz?"
+                    aria-expanded={showTransportInfo}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setShowTransportInfo((open) => !open);
+                    }}
+                  >
+                    <Info size={17} />
+                  </button>
+                </label>
+                {showTransportInfo && (
+                  <p style={styles.eventInfoText}>
+                    Pod dogodkom se pokaže gumb »Rezerviraj sedež«. Vsak lahko
+                    doda avto z imenom in številom sedežev, ostali pa se s
+                    klikom prijavijo na prost sedež.
                   </p>
                 )}
               </div>
@@ -6814,6 +7461,8 @@ export default function App() {
                     <ImageDown size={13} /> Deli sliko
                   </button>
                 </div>
+              )}
+              </>
               )}
             </div>
           )}
@@ -7004,7 +7653,9 @@ export default function App() {
                    guess. Only on the events that asked for it -- a list of
                    things to bring means something before a weekend away and
                    nothing before a drink in town. */
-                event.checklist ? (
+                event.checklist || event.transport ? (
+                  <>
+                    {event.checklist && (
                   (() => {
                     const group = needGroup(iso, event.id);
                     const needs = dayNeeds[group] || [];
@@ -7031,10 +7682,48 @@ export default function App() {
                       </button>
                     );
                   })()
+                    )}
+                    {event.transport &&
+                      (() => {
+                        const group = needGroup(iso, event.id);
+                        const cars = dayCars[group] || [];
+                        const seated = carsWithSeats(cars, daySeats[group] || []);
+                        const free = seated.reduce(
+                          (sum, c) => sum + Math.max(0, c.seats - c.riders.length),
+                          0
+                        );
+                        const open = openCars === group;
+                        return (
+                          <button
+                            style={styles.commentsToggle}
+                            onClick={() => setOpenCars(open ? null : group)}
+                            aria-expanded={open}
+                          >
+                            <Car size={12} />
+                            {/* Free seats, the way Kva rabmo counts what is
+                                still missing: the number that says whether
+                                there is room for you. */}
+                            {cars.length ? `Rezerviraj sedež (${free})` : "Rezerviraj sedež"}
+                            <ChevronRight
+                              size={14}
+                              style={{
+                                transform: open ? "rotate(90deg)" : "none",
+                                transition: "transform 150ms ease",
+                              }}
+                            />
+                          </button>
+                        );
+                      })()}
+                  </>
                 ) : null,
-                event.checklist && openNeeds === needGroup(iso, event.id)
-                  ? renderNeedsPanel(iso, event.id)
-                  : null
+                <>
+                  {event.checklist && openNeeds === needGroup(iso, event.id)
+                    ? renderNeedsPanel(iso, event.id)
+                    : null}
+                  {event.transport && openCars === needGroup(iso, event.id)
+                    ? renderCarsPanel(iso, event.id)
+                    : null}
+                </>
               )}
             </div>
           );
