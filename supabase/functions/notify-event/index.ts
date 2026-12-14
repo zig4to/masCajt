@@ -209,6 +209,7 @@ Deno.serve(async (req) => {
 
   let parsed: {
     title?: string;
+    place?: string;
     image?: string;
     createdBy?: string;
     createdById?: string;
@@ -235,12 +236,18 @@ Deno.serve(async (req) => {
   // origin instead -- "github.io", which tells nobody anything. Carrying the
   // name ourselves costs one line and reads correctly either way.
   const title = "maš Cajt?";
-  // The event's name after the colon, because "vabi na nov dogodek" alone
-  // gave no reason to open it. Untitled events keep the old line.
+  // Žiga vabi na "Tour de Kranj", 18. 12. · Kranj -- what, when and where in
+  // the one line a collapsed notification shows. The place is free text
+  // ("Pri Jerneju", "Šmarna gora") that cannot be declined after "v", so it
+  // follows a dot instead. Missing parts are left out, never shown empty.
   const eventTitle = (parsed.title ?? "").trim();
-  const messageBody = eventTitle
-    ? `${firstName} vabi na nov dogodek: ${eventTitle}`
-    : `${firstName} vabi na nov dogodek`;
+  const place = (parsed.place ?? "").trim();
+  const [, month, day] = iso.split("-");
+  const when = day && month ? `${Number(day)}. ${Number(month)}.` : "";
+  const messageBody =
+    `${firstName} vabi na ${eventTitle ? `"${eventTitle}"` : "nov dogodek"}` +
+    (when ? `, ${when}` : "") +
+    (place ? ` · ${place}` : "");
 
   // The event's picture as the notification's large image. Stored as a path
   // in the photo bucket (see eventImageUrl in the app); absolute addresses
