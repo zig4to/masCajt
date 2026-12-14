@@ -90,17 +90,81 @@ type HubTarget = {
 const APP_URL = "https://zig4to.github.io/masCajt/";
 const APP_ICON = `${APP_URL}icon-192.png`;
 
+// The test button in the hub calls this from a browser on another origin, so
+// every response carries CORS headers and a preflight is answered. The
+// trigger, calling from inside Postgres, never needed them.
+const CORS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+
 // Always 200. A webhook that sees a failure retries, and a retry here would
 // mean sending the notification twice -- worse than dropping one. Failures are
 // logged instead, where the function's log will show them.
 const ok = (note: string) => {
   console.log(note);
   return new Response(JSON.stringify({ ok: true, note }), {
-    headers: { "Content-Type": "application/json" },
+    headers: { ...CORS, "Content-Type": "application/json" },
   });
 };
 
+// "Pošlji testno obvestilo" in the Bitneverse hub: one push to the caller's
+// own hub devices and nobody else's. The caller is whoever the access token
+// in the Authorization header belongs to, checked with Auth here -- the JWT
+// gate in front of the function also lets the publishable key through, so it
+// alone says nothing about who is asking. With no body field naming a target,
+// there is no way to aim this at anyone but yourself.
+async function sendTest(req: Request): Promise<Response> {
+  const token = (req.headers.get("Authorization") ?? "").replace(/^Bearer\s+/i, "");
+  const { data: auth, error: authError } = await supabase.auth.getUser(token);
+  const user = auth?.user;
+  if (authError || !user) return ok("test: not signed in");
+
+  const { data: subs, error } = await supabase
+    .from("hub_push_subscriptions")
+    .select("endpoint,p256dh,auth")
+    .eq("user_id", user.id);
+  if (error) return ok(`test: could not read subscriptions: ${error.message}`);
+
+  const today = new Date().toISOString().slice(0, 10);
+  const payload = JSON.stringify({
+    title: "maš Cajt?",
+    body: "Testno obvestilo: obvestila o dogodkih delujejo.",
+    url: `${APP_URL}#${today}`,
+    icon: APP_ICON,
+    tag: "test",
+  });
+
+  let sent = 0;
+  const dead: string[] = [];
+  await Promise.all(
+    (subs ?? []).map(async (s: { endpoint: string; p256dh: string; auth: string }) => {
+      try {
+        await webpush.sendNotification(
+          { endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } } as never,
+          payload,
+          { TTL: 300, urgency: "high" }
+        );
+        sent++;
+      } catch (e) {
+        const status = (e as { statusCode?: number }).statusCode;
+        if (status === 404 || status === 410) dead.push(s.endpoint);
+        else console.error(`test send failed for ${user.id}:`, status, String(e));
+      }
+    })
+  );
+  if (dead.length) {
+    await supabase.from("hub_push_subscriptions").delete().in("endpoint", dead);
+  }
+  return new Response(
+    JSON.stringify({ ok: true, sent, devices: (subs ?? []).length, removed: dead.length }),
+    { headers: { ...CORS, "Content-Type": "application/json" } }
+  );
+}
+
 Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   let body: { type?: string; record?: { key?: string; value?: string } };
   try {
     body = await req.json();
@@ -108,6 +172,10 @@ Deno.serve(async (req) => {
     return ok("unparseable body");
   }
 
+  if (body.type === "TEST") {
+    if (vapidError) return ok(`cannot send push: ${vapidError}`);
+    return sendTest(req);
+  }
   if (body.type !== "INSERT") return ok(`ignored: ${body.type}`);
 
   // No point re-reading the event and walking the subscription list if there

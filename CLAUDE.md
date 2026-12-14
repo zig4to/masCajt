@@ -100,7 +100,9 @@ Bitneverse hub (table `hub_push_subscriptions`, read through `hub_push_targets('
 keeps only users with access); those payloads carry absolute URLs because the hub's SW shows them.
 Someone subscribed in the hub is skipped on their `push:*` rows (matched by `userId`, else by name),
 so they are not notified twice. The creator is matched by `createdById` (events since 2026-12), else by
-name. The function is deployed with Supabase MCP `deploy_edge_function` (`verify_jwt: true`).
+name. A body `{type:"TEST"}` (the hub's "Pošlji testno obvestilo") pushes only to the hub devices of the
+user whose access token called it. The function is deployed with Supabase MCP `deploy_edge_function`
+(`verify_jwt: true`). It needs the `VAPID_PUBLIC_KEY`/`VAPID_PRIVATE_KEY` secrets in the shared project.
 
 ## Conventions worth knowing before editing
 
