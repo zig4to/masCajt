@@ -1292,8 +1292,14 @@ export function carsWithSeats(cars, seats) {
 // checks a message was signed by. The private half is not in this repo and
 // must never be -- it lives only in the Edge Function's secrets and a password
 // manager, and must match the VAPID_PUBLIC_KEY secret set alongside it.
+//
+// Replaced on 2026-12-14: the old pair's private half was never set in the
+// shared Supabase project and could not be found, so nothing was being sent.
+// A subscription is bound to the key it was made with, which is why
+// pushKeyMatches() below exists -- devices still on the old key renew
+// themselves instead of silently never hearing anything again.
 const VAPID_PUBLIC_KEY =
-  "BCyzjXYvw_0jxjMWD4Z8AAqn3tAak8tmvaxEPA1uaiaSoGnzeii8mBFVcdsAgttQNHN_GFOwo96gC-q-iK3YWGs";
+  "BJjQr1jPrpxSm_BZRDEIqSnBCm7SiqMdLDnvpTt5HgzHsqjaeXat2m80aGMVBnZNHQLDWfJGTKsb8PkzMcYvvQA";
 
 // Subscriptions are per device, not per person: one name can be on a phone
 // and a laptop and needs telling on both. The id is generated once and kept
@@ -1332,6 +1338,17 @@ export function isStandalone() {
     window.matchMedia("(display-mode: standalone)").matches ||
     window.navigator.standalone === true
   );
+}
+
+// Whether a subscription was made with the current VAPID key. A push signed
+// with one key to a subscription made for another is refused by the push
+// service, so a mismatch means the device is subscribed in name only.
+export function pushKeyMatches(sub, base64) {
+  const key = sub && sub.options && sub.options.applicationServerKey;
+  if (!key) return true; // browsers that do not expose it: assume fine
+  const have = new Uint8Array(key);
+  const want = urlBase64ToUint8Array(base64);
+  return have.length === want.length && have.every((b, i) => b === want[i]);
 }
 
 export function isIos() {
@@ -5364,13 +5381,53 @@ export default function App() {
     }
     try {
       const reg = await navigator.serviceWorker.getRegistration();
-      const sub = reg && (await reg.pushManager.getSubscription());
+      let sub = reg && (await reg.pushManager.getSubscription());
+      if (sub && !pushKeyMatches(sub, VAPID_PUBLIC_KEY)) {
+        sub = await renewStalePush(reg, sub);
+      }
       setPushState(sub ? "on" : "off");
       if (sub) backfillPushUserId();
     } catch (e) {
       setPushState("off");
     }
   }, []);
+
+  // A subscription made with the old VAPID key: swap it for one on the current
+  // key and rewrite this device's row in place. Permission is already granted,
+  // so the browser asks nothing -- the person just keeps getting notified.
+  // Returns the new subscription, or null if it could not be renewed (the UI
+  // then shows "off" and the button works as usual).
+  async function renewStalePush(reg, oldSub) {
+    try {
+      await oldSub.unsubscribe();
+      if (Notification.permission !== "granted") return null;
+      const idRes = await window.storage.get("device-id", false);
+      const id = idRes && idRes.value;
+      const rowRes = id ? await window.storage.get(pushKey(id), true) : null;
+      const row = rowRes && rowRes.value ? JSON.parse(rowRes.value) : null;
+      const nameRes = await window.storage.get("my-name", false);
+      const who = (row && row.name) || (nameRes && nameRes.value) || "";
+      if (!id || !who) return null;
+      const sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY),
+      });
+      await window.storage.set(
+        pushKey(id),
+        JSON.stringify({
+          name: who,
+          userId: window.authUser?.id || "",
+          subscription: sub.toJSON(),
+          createdAt: Date.now(),
+        }),
+        true
+      );
+      return sub;
+    } catch (e) {
+      console.warn("renewing an old-key push subscription failed:", e);
+      return null;
+    }
+  }
 
   // Rows saved before the hub could send notifications carry only a name, and
   // the sender's "already told through the hub" check is only reliable by
@@ -5427,6 +5484,11 @@ export default function App() {
         setPushState(permission === "denied" ? "blocked" : "off");
         return;
       }
+
+      // A leftover subscription on the old key makes subscribe() throw
+      // rather than replace it, so clear it first.
+      const prior = await reg.pushManager.getSubscription();
+      if (prior && !pushKeyMatches(prior, VAPID_PUBLIC_KEY)) await prior.unsubscribe();
 
       // userVisibleOnly is not optional -- browsers refuse a subscription
       // without it, and it is the promise that every push shows something.

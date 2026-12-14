@@ -284,8 +284,11 @@ Deno.serve(async (req) => {
   const deadHub: string[] = [];
 
   // 404/410 mean the push service has expired this subscription: the browser
-  // was reinstalled, the app removed, permission revoked. It will never work
-  // again, so the row is dropped rather than retried on every future event.
+  // was reinstalled, the app removed, permission revoked. 403 means it was
+  // made with a different VAPID key (the pair was replaced on 2026-12-14);
+  // the device renews itself on its next open, under the same row key. None
+  // of them will ever work again as they are, so the row is dropped rather
+  // than retried on every future event.
   const send = async (
     subscription: unknown,
     body: string,
@@ -300,7 +303,7 @@ Deno.serve(async (req) => {
       sent++;
     } catch (e) {
       const status = (e as { statusCode?: number }).statusCode;
-      if (status === 404 || status === 410) onDead();
+      if (status === 403 || status === 404 || status === 410) onDead();
       else console.error(`send failed for ${label}:`, status, String(e));
     }
   };
