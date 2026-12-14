@@ -261,12 +261,18 @@ Deno.serve(async (req) => {
 
   const creatorKey = creator.trim().toLowerCase();
   const creatorId = parsed.createdById ?? "";
-  // Nobody needs telling about their own event. By account id where the event
-  // carries one, by name for events and rows from before it did. This drops
-  // every device that person has, which is the intent.
-  const isCreator = (userId?: string | null, name?: string | null) =>
-    (!!creatorId && userId === creatorId) ||
-    (!!creatorKey && (name ?? "").trim().toLowerCase() === creatorKey);
+  // Nobody needs telling about their own event. This drops every device that
+  // person has, which is the intent. When both sides carry an account id, the
+  // id alone decides: the name on an event is the device's saved my-name,
+  // which wins over the account's, so a second account used in the same
+  // browser files its events under the first account's name. Matching by
+  // name as well then skipped that first person as if they had created it
+  // (first seen with a test account on 2026-12-14). The name is only the
+  // fallback for events or rows from before ids were stored.
+  const isCreator = (userId?: string | null, name?: string | null) => {
+    if (creatorId && userId) return userId === creatorId;
+    return !!creatorKey && (name ?? "").trim().toLowerCase() === creatorKey;
+  };
 
   // Someone with notifications on in the hub gets them there only. Without
   // this, a person with both the hub and this app installed would get every
