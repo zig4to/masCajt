@@ -49,6 +49,7 @@ import {
   Mail,
   LogOut,
   KeyRound,
+  Bell,
   ShieldCheck,
   LayoutGrid,
 } from "lucide-react";
@@ -2989,6 +2990,10 @@ export default function App() {
   const [pwDraft2, setPwDraft2] = useState("");
   const [pwBusy, setPwBusy] = useState(false);
   const [pwMsg, setPwMsg] = useState(null); // { ok: boolean, text }
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [themeOpen, setThemeOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [motionOpen, setMotionOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   // Whether the archive is unfolded under its button at the foot of the
   // page. It used to be a page of its own ("view"), with a back button and a
@@ -6435,121 +6440,61 @@ export default function App() {
     </div>
   );
 
-  // Theme, motion and notifications. They used to be a sheet of their own
-  // ("Nastavitve"); now they live at the bottom of the profile drawer, so
-  // everything about you and your device is in one place.
-  const settingsSections = (
+  // Theme and motion, shown inside folding rows of the profile drawer. They
+  // used to be a sheet of their own ("Nastavitve"); now everything about you
+  // and this device is in the one panel, each part closed until asked for.
+  const themePanel = (
+    <div style={styles.modeRow}>
+      <button
+        style={styles.themeOptionButton(theme === "light")}
+        onClick={() => chooseTheme("light")}
+      >
+        <Sun size={16} /> Svetla
+      </button>
+      <button
+        style={styles.themeOptionButton(theme === "dark")}
+        onClick={() => chooseTheme("dark")}
+      >
+        <Moon size={16} /> Temna
+      </button>
+    </div>
+  );
+  const motionPanel = (
     <>
-      <div style={styles.settingsSection}>
-        <div style={styles.modalTitle}>Tema</div>
-        <p style={styles.introText}>
-          Izberi videz aplikacije. Izbira se shrani za naslednjič.
-        </p>
-        <div style={styles.modeRow}>
-          <button
-            style={styles.themeOptionButton(theme === "light")}
-            onClick={() => chooseTheme("light")}
-          >
-            <Sun size={16} /> Svetla
-          </button>
-          <button
-            style={styles.themeOptionButton(theme === "dark")}
-            onClick={() => chooseTheme("dark")}
-          >
-            <Moon size={16} /> Temna
-          </button>
-        </div>
-
+      <p style={styles.profileHint}>
+        Ali se trakova sama premikata. Med karticami se da drsati s prstom
+        tako ali tako.
+      </p>
+      <div style={styles.settingsSubLabel}>Aktualni dogodki</div>
+      <div style={{ ...styles.modeRow, width: "100%" }}>
+        <button
+          style={styles.themeOptionButton(stripDrift)}
+          onClick={() => chooseStripDrift(true)}
+        >
+          <ArrowLeft size={16} /> Drsi
+        </button>
+        <button
+          style={styles.themeOptionButton(!stripDrift)}
+          onClick={() => chooseStripDrift(false)}
+        >
+          <Pause size={16} /> Pri miru
+        </button>
       </div>
-
-        <div style={styles.settingsSection}>
-          <div style={styles.modalTitle}>Premiki</div>
-          <p style={styles.introText}>
-            Ali se trakova sama premikata. Med karticami se da drsati s prstom
-            tako ali tako.
-          </p>
-
-          <div style={styles.settingsSubLabel}>Aktualni dogodki</div>
-          <div style={{ ...styles.modeRow, width: "100%" }}>
-            <button
-              style={styles.themeOptionButton(stripDrift)}
-              onClick={() => chooseStripDrift(true)}
-            >
-              <ArrowLeft size={16} /> Drsi
-            </button>
-            <button
-              style={styles.themeOptionButton(!stripDrift)}
-              onClick={() => chooseStripDrift(false)}
-            >
-              <Pause size={16} /> Pri miru
-            </button>
-          </div>
-
-          <div style={styles.settingsSubLabel}>
-            Se vidimo danes / Naslednji dogodek
-          </div>
-          <div style={{ ...styles.modeRow, width: "100%" }}>
-            <button
-              style={styles.themeOptionButton(reminderRotate)}
-              onClick={() => chooseReminderRotate(true)}
-            >
-              <ArrowLeft size={16} /> Menja
-            </button>
-            <button
-              style={styles.themeOptionButton(!reminderRotate)}
-              onClick={() => chooseReminderRotate(false)}
-            >
-              <Pause size={16} /> Pri miru
-            </button>
-          </div>
-        </div>
-
-        <div style={styles.settingsSection}>
-          <div style={styles.modalTitle}>Obvestila</div>
-          {pushState === "on" ? (
-            <>
-              <p style={styles.introText}>
-                Ta naprava je prijavljena na obvestila o novih dogodkih.
-              </p>
-              <button
-                style={styles.introSecondaryButton}
-                disabled={pushBusy}
-                onClick={disablePush}
-              >
-                {pushBusy ? "Odjavljam …" : "Odjavi to napravo"}
-              </button>
-            </>
-          ) : pushState === "needs-install" ? (
-            <p style={styles.introText}>
-              Na iPhonu obvestila delujejo samo, če aplikacijo dodaš na domači
-              zaslon: Deli → Dodaj na domači zaslon. Potem to odpri od tam.
-            </p>
-          ) : pushState === "blocked" ? (
-            <p style={styles.introText}>
-              Obvestila so zavrnjena v nastavitvah brskalnika. Vklopiti jih je
-              treba tam — aplikacija ne more vprašati znova.
-            </p>
-          ) : pushState === "unsupported" ? (
-            <p style={styles.introText}>
-              Ta brskalnik ne podpira obvestil.
-            </p>
-          ) : (
-            <>
-              <p style={styles.introText}>
-                Prijavi to napravo, da bo kasneje lahko dobivala obvestila o
-                novih dogodkih. Brskalnik bo vprašal za dovoljenje.
-              </p>
-              <button
-                style={styles.introSecondaryButton}
-                disabled={pushBusy || !name}
-                onClick={enablePush}
-              >
-                {pushBusy ? "Prijavljam …" : "Vklopi obvestila"}
-              </button>
-            </>
-          )}
-          {pushError && <p style={styles.clashText}>{pushError}</p>}
-        </div>
+      <div style={styles.settingsSubLabel}>Se vidimo danes / Naslednji dogodek</div>
+      <div style={{ ...styles.modeRow, width: "100%" }}>
+        <button
+          style={styles.themeOptionButton(reminderRotate)}
+          onClick={() => chooseReminderRotate(true)}
+        >
+          <ArrowLeft size={16} /> Menja
+        </button>
+        <button
+          style={styles.themeOptionButton(!reminderRotate)}
+          onClick={() => chooseReminderRotate(false)}
+        >
+          <Pause size={16} /> Pri miru
+        </button>
+      </div>
     </>
   );
 
@@ -6591,6 +6536,10 @@ export default function App() {
     setPwDraft("");
     setPwDraft2("");
     setPwMsg(null);
+    setNotifOpen(false);
+    setThemeOpen(false);
+    setSettingsOpen(false);
+    setMotionOpen(false);
   }
 
   // Everything about the account in one sheet, opened from the name in the
@@ -6758,6 +6707,111 @@ export default function App() {
             <p style={pwMsg.ok ? styles.profileOk : styles.clashText}>{pwMsg.text}</p>
           )}
 
+          {/* Folds open like the password row, with the device's current
+              state on the right so it can be read without opening it. */}
+          <button
+            style={styles.profileRow}
+            onClick={() => setNotifOpen((open) => !open)}
+            aria-expanded={notifOpen}
+          >
+            <Bell size={16} style={styles.profileRowIcon} />
+            <span style={styles.profileRowLabel}>Obvestila</span>
+            <span style={styles.profileRowValue}>{PUSH_STATUS[pushState]}</span>
+            <ChevronRight size={16} style={styles.profileRowChevron(notifOpen)} />
+          </button>
+          {notifOpen && (
+            <div style={styles.profileInline}>
+              {pushState === "on" ? (
+                <>
+                  <p style={styles.profileHint}>
+                    Ta naprava je prijavljena na obvestila o novih dogodkih.
+                  </p>
+                  <button
+                    style={styles.smallButtonGhost}
+                    disabled={pushBusy}
+                    onClick={disablePush}
+                  >
+                    {pushBusy ? "Odjavljam …" : "Odjavi to napravo"}
+                  </button>
+                </>
+              ) : pushState === "needs-install" ? (
+                <p style={styles.profileHint}>
+                  Na iPhonu obvestila delujejo samo, če aplikacijo dodaš na domači
+                  zaslon: Deli → Dodaj na domači zaslon. Potem to odpri od tam.
+                </p>
+              ) : pushState === "blocked" ? (
+                <p style={styles.profileHint}>
+                  Obvestila so zavrnjena v nastavitvah brskalnika. Vklopiti jih je
+                  treba tam — aplikacija ne more vprašati znova.
+                </p>
+              ) : pushState === "unsupported" ? (
+                <p style={styles.profileHint}>
+                  Ta brskalnik ne podpira obvestil.
+                </p>
+              ) : (
+                <>
+                  <p style={styles.profileHint}>
+                    Ko kdo ustvari nov dogodek, dobiš obvestilo na to napravo.
+                    Brskalnik bo vprašal za dovoljenje.
+                  </p>
+                  <button
+                    style={styles.smallButton}
+                    disabled={pushBusy || !name}
+                    onClick={enablePush}
+                  >
+                    {pushBusy ? "Prijavljam …" : "Vklopi obvestila"}
+                  </button>
+                </>
+              )}
+              {pushError && <p style={styles.clashText}>{pushError}</p>}
+            </div>
+          )}
+
+          <button
+            style={styles.profileRow}
+            onClick={() => setThemeOpen((open) => !open)}
+            aria-expanded={themeOpen}
+          >
+            {theme === "dark" ? (
+              <Moon size={16} style={styles.profileRowIcon} />
+            ) : (
+              <Sun size={16} style={styles.profileRowIcon} />
+            )}
+            <span style={styles.profileRowLabel}>Tema</span>
+            <span style={styles.profileRowValue}>
+              {theme === "dark" ? "Temna" : "Svetla"}
+            </span>
+            <ChevronRight size={16} style={styles.profileRowChevron(themeOpen)} />
+          </button>
+          {themeOpen && <div style={styles.profileInline}>{themePanel}</div>}
+
+          {/* A row that opens onto further rows rather than controls: the
+              place for settings that are neither about you nor this device,
+              starting with how the two strips move. */}
+          <button
+            style={styles.profileRow}
+            onClick={() => setSettingsOpen((open) => !open)}
+            aria-expanded={settingsOpen}
+          >
+            <Settings size={16} style={styles.profileRowIcon} />
+            <span style={styles.profileRowLabel}>Nastavitve</span>
+            <ChevronRight size={16} style={styles.profileRowChevron(settingsOpen)} />
+          </button>
+          {settingsOpen && (
+            <div style={styles.profileSubList}>
+              <button
+                style={styles.profileSubRow}
+                onClick={() => setMotionOpen((open) => !open)}
+                aria-expanded={motionOpen}
+              >
+                <ArrowLeft size={15} style={styles.profileRowIcon} />
+                <span style={styles.profileRowLabel}>Premiki</span>
+                <ChevronRight size={15} style={styles.profileRowChevron(motionOpen)} />
+              </button>
+              {motionOpen && <div style={styles.profileSubInline}>{motionPanel}</div>}
+            </div>
+          )}
+
           {/* Same tab: the hub is where you came from, and on a phone a new
               tab from an installed app lands in the browser instead. */}
           <a style={styles.profileRow} href={HUB_URL}>
@@ -6767,8 +6821,6 @@ export default function App() {
             <ChevronRight size={16} style={styles.profileRowChevron(false)} />
           </a>
         </div>
-
-        {settingsSections}
 
         {(authUser?.created_at || authUser?.last_sign_in_at) && (
           <div style={styles.profileMeta}>

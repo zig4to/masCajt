@@ -1341,6 +1341,42 @@ export const styles = {
     fontSize: 14,
     boxSizing: "border-box",
   },
+  // Rows inside "Nastavitve": indented under it and a step smaller, so they
+  // read as its contents rather than more rows of the main list.
+  profileSubList: {
+    display: "flex",
+    flexDirection: "column",
+    paddingLeft: 28,
+    borderBottom: "1px solid var(--divider)",
+  },
+  profileSubRow: {
+    display: "flex",
+    alignItems: "center",
+    gap: 10,
+    width: "100%",
+    padding: "11px 2px",
+    fontSize: 14,
+    fontWeight: 600,
+    color: "var(--text-heading)",
+    textAlign: "left",
+    background: "transparent",
+    border: "none",
+    cursor: "pointer",
+    boxSizing: "border-box",
+  },
+  profileSubInline: {
+    display: "flex",
+    flexDirection: "column",
+    alignItems: "flex-start",
+    gap: 6,
+    padding: "2px 0 14px 0",
+  },
+  profileHint: {
+    margin: 0,
+    fontSize: 13,
+    lineHeight: 1.45,
+    color: "var(--text-secondary)",
+  },
   profileClash: {
     display: "flex",
     flexWrap: "wrap",
