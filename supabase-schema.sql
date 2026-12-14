@@ -115,6 +115,10 @@ create policy "arhiv: nalaganje prijavljeni"
 -- be used to send anything without the VAPID private key, which is not here,
 -- and the names in these rows are already public in the calendar itself. The
 -- only thing select exposes is how many devices exist and their endpoint URLs.
+--
+-- These are only the devices subscribed from this app. Devices subscribed in
+-- the Bitneverse hub live in its own table, hub_push_subscriptions
+-- (Bitneverse/supabase/016_push.sql), and notify-event reads both.
 create policy "push select" on kv_store
   for select using (key like 'push:%' and public.has_app_access('mascajt'));
 

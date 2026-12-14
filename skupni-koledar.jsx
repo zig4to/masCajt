@@ -808,6 +808,10 @@ export function decodeEvent(raw, id) {
       transport: parsed.transport === true,
       duration: parsed.duration || "",
       createdBy: parsed.createdBy || "",
+      // The creator's account id, so the push sender can recognise them by
+      // account rather than by a name that may be spelled differently on
+      // another device. Empty on events from before it was stored.
+      createdById: parsed.createdById || "",
       attendees: Array.isArray(parsed.attendees) ? parsed.attendees : [],
       // Set when the event was last moved to another day. moveNote is the
       // free-text reason, movedFrom/movedTo are ISO days, movedAt is when.
@@ -4690,6 +4694,9 @@ export default function App() {
       transport: eventTransportDraft,
       duration,
       createdBy: existing?.createdBy || name,
+      // Kept from the original on an edit: whoever fixes the time is not the
+      // one who invited everybody.
+      createdById: existing ? existing.createdById || "" : window.authUser?.id || "",
       attendees: existing?.attendees || [],
       // On a move: record why and between which days, stamped now, plus the
       // two "don't tell anyone" choices. Otherwise carry any earlier move's
@@ -5359,10 +5366,36 @@ export default function App() {
       const reg = await navigator.serviceWorker.getRegistration();
       const sub = reg && (await reg.pushManager.getSubscription());
       setPushState(sub ? "on" : "off");
+      if (sub) backfillPushUserId();
     } catch (e) {
       setPushState("off");
     }
   }, []);
+
+  // Rows saved before the hub could send notifications carry only a name, and
+  // the sender's "already told through the hub" check is only reliable by
+  // account id. Re-save this device's row once with the id added, rather than
+  // asking everyone to switch notifications off and on again. Silent on any
+  // failure: the name match still covers this row in the meantime.
+  async function backfillPushUserId() {
+    const userId = window.authUser?.id;
+    if (!userId) return;
+    try {
+      const idRes = await window.storage.get("device-id", false);
+      if (!idRes || !idRes.value) return;
+      const res = await window.storage.get(pushKey(idRes.value), true);
+      if (!res || !res.value) return;
+      const row = JSON.parse(res.value);
+      if (row.userId === userId) return;
+      await window.storage.set(
+        pushKey(idRes.value),
+        JSON.stringify({ ...row, userId }),
+        true
+      );
+    } catch (e) {
+      console.warn("push row backfill skipped:", e);
+    }
+  }
 
   useEffect(() => {
     refreshPushState();
@@ -5408,7 +5441,14 @@ export default function App() {
         // is stored whole so phase two needs no knowledge of this shape.
         await window.storage.set(
           pushKey(id),
-          JSON.stringify({ name, subscription: sub.toJSON(), createdAt: Date.now() }),
+          JSON.stringify({
+            name,
+            // Lets the sender skip this device for someone who also turned
+            // notifications on in the Bitneverse hub, so they are not told twice.
+            userId: window.authUser?.id || "",
+            subscription: sub.toJSON(),
+            createdAt: Date.now(),
+          }),
           true
         );
       } catch (e) {

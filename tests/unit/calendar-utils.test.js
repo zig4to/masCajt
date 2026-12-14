@@ -592,3 +592,15 @@ test("decodeEvent: transport off on events saved before it existed", () => {
   assert.equal(m.decodeEvent(JSON.stringify({ title: "x" }), "1").transport, false);
   assert.equal(m.decodeEvent(JSON.stringify({ title: "x", transport: true }), "1").transport, true);
 });
+
+test("decodeEvent: createdById, and empty on events saved before it existed", () => {
+  // The push sender matches the creator by account id where it can; an older
+  // event without one must decode to "" (not undefined) so it falls back to
+  // the name match instead of comparing against a missing value.
+  assert.equal(
+    m.decodeEvent(JSON.stringify({ title: "Pivo", createdBy: "Žiga", createdById: "u-1" }), "1")
+      .createdById,
+    "u-1"
+  );
+  assert.equal(m.decodeEvent(JSON.stringify({ title: "Pivo", createdBy: "Žiga" }), "1").createdById, "");
+});

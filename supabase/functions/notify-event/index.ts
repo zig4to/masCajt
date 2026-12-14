@@ -69,8 +69,26 @@ const TTL_SECONDS = 86400;
 
 type Subscription = {
   name?: string;
+  // Account id, on rows saved since hub notifications existed. Older rows have
+  // only the name, so the name match below stays as the fallback.
+  userId?: string;
   subscription?: { endpoint: string; keys?: { p256dh: string; auth: string } };
 };
+
+// One row of hub_push_targets() (Bitneverse/supabase/016_push.sql): a device
+// where someone turned notifications on in the hub rather than in this app.
+type HubTarget = {
+  endpoint: string;
+  user_id: string;
+  name: string | null;
+  p256dh: string;
+  auth: string;
+};
+
+// Hub notifications are shown by the hub's service worker, so a relative URL
+// would resolve against the hub, not against this app. Both are absolute.
+const APP_URL = "https://zig4to.github.io/masCajt/";
+const APP_ICON = `${APP_URL}icon-192.png`;
 
 // Always 200. A webhook that sees a failure retries, and a retry here would
 // mean sending the notification twice -- worse than dropping one. Failures are
@@ -121,7 +139,7 @@ Deno.serve(async (req) => {
   if (rowError) return ok(`could not re-read the event: ${rowError.message}`);
   if (!row) return ok("no such event -- ignoring");
 
-  let parsed: { createdBy?: string; moveSkipNotify?: boolean };
+  let parsed: { createdBy?: string; createdById?: string; moveSkipNotify?: boolean };
   try {
     parsed = JSON.parse(row.value ?? "{}");
   } catch {
@@ -151,66 +169,122 @@ Deno.serve(async (req) => {
     .like("key", "push:%");
   if (error) return ok(`could not read subscriptions: ${error.message}`);
 
-  const payload = JSON.stringify({
+  // Hub devices, already narrowed to people who still have access to this
+  // app. A failure here is logged, not fatal: the app's own subscribers are
+  // still worth notifying when the hub side cannot be read.
+  const { data: hubRows, error: hubError } = await supabase.rpc(
+    "hub_push_targets",
+    { p_app: "mascajt" }
+  );
+  if (hubError) console.error("could not read hub subscriptions:", hubError.message);
+  const hubTargets = (hubRows ?? []) as HubTarget[];
+
+  const base = {
     title,
     body: messageBody,
-    // Opens the calendar on that day rather than at the top; the app reads
-    // this hash on load.
-    url: `./#${iso}`,
     // Per event, so a second event stacks beside the first instead of
     // replacing it. A constant tag would collapse them into one.
     tag: `event:${iso}:${eventId}`,
-  });
+  };
+  // Opens the calendar on that day rather than at the top; the app reads
+  // this hash on load.
+  const payload = JSON.stringify({ ...base, url: `./#${iso}` });
+  const hubPayload = JSON.stringify({ ...base, url: `${APP_URL}#${iso}`, icon: APP_ICON });
 
   const creatorKey = creator.trim().toLowerCase();
+  const creatorId = parsed.createdById ?? "";
+  // Nobody needs telling about their own event. By account id where the event
+  // carries one, by name for events and rows from before it did. This drops
+  // every device that person has, which is the intent.
+  const isCreator = (userId?: string | null, name?: string | null) =>
+    (!!creatorId && userId === creatorId) ||
+    (!!creatorKey && (name ?? "").trim().toLowerCase() === creatorKey);
+
+  // Someone with notifications on in the hub gets them there only. Without
+  // this, a person with both the hub and this app installed would get every
+  // event twice, from two different apps -- the browser cannot merge them,
+  // because a tag only groups notifications from the same service worker.
+  const hubUserIds = new Set(hubTargets.map((t) => t.user_id));
+  const hubNames = new Set(
+    hubTargets.map((t) => (t.name ?? "").trim().toLowerCase()).filter(Boolean)
+  );
+
   let sent = 0;
   let skipped = 0;
+  let deduped = 0;
   const dead: string[] = [];
+  const deadHub: string[] = [];
 
-  await Promise.all(
-    (rows ?? []).map(async (row: { key: string; value: string }) => {
-      let parsed: Subscription;
+  // 404/410 mean the push service has expired this subscription: the browser
+  // was reinstalled, the app removed, permission revoked. It will never work
+  // again, so the row is dropped rather than retried on every future event.
+  const send = async (
+    subscription: unknown,
+    body: string,
+    label: string,
+    onDead: () => void
+  ) => {
+    try {
+      await webpush.sendNotification(subscription as never, body, {
+        TTL: TTL_SECONDS,
+        urgency: "high",
+      });
+      sent++;
+    } catch (e) {
+      const status = (e as { statusCode?: number }).statusCode;
+      if (status === 404 || status === 410) onDead();
+      else console.error(`send failed for ${label}:`, status, String(e));
+    }
+  };
+
+  await Promise.all([
+    ...(rows ?? []).map(async (row: { key: string; value: string }) => {
+      let sub: Subscription;
       try {
-        parsed = JSON.parse(row.value);
+        sub = JSON.parse(row.value);
       } catch {
         return;
       }
-      if (!parsed.subscription?.endpoint) return;
-
-      // Nobody needs telling about their own event. This drops every device
-      // that person has, which is the intent.
-      if ((parsed.name ?? "").trim().toLowerCase() === creatorKey) {
+      if (!sub.subscription?.endpoint) return;
+      if (isCreator(sub.userId, sub.name)) {
         skipped++;
         return;
       }
-
-      try {
-        await webpush.sendNotification(parsed.subscription as never, payload, {
-          TTL: TTL_SECONDS,
-          urgency: "high",
-        });
-        sent++;
-      } catch (e) {
-        // 404/410 mean the push service has expired this subscription: the
-        // browser was reinstalled, the app removed, permission revoked. It
-        // will never work again, so drop the row rather than retrying it
-        // forever on every future event.
-        const status = (e as { statusCode?: number }).statusCode;
-        if (status === 404 || status === 410) {
-          dead.push(row.key);
-        } else {
-          console.error(`send failed for ${row.key}:`, status, String(e));
-        }
+      const nameKey = (sub.name ?? "").trim().toLowerCase();
+      if ((sub.userId && hubUserIds.has(sub.userId)) || (nameKey && hubNames.has(nameKey))) {
+        deduped++;
+        return;
       }
-    })
-  );
+      await send(sub.subscription, payload, row.key, () => dead.push(row.key));
+    }),
+    ...hubTargets.map(async (t) => {
+      if (isCreator(t.user_id, t.name)) {
+        skipped++;
+        return;
+      }
+      await send(
+        { endpoint: t.endpoint, keys: { p256dh: t.p256dh, auth: t.auth } },
+        hubPayload,
+        `hub ${t.user_id}`,
+        () => deadHub.push(t.endpoint)
+      );
+    }),
+  ]);
 
   if (dead.length) {
     const { error: delError } = await supabase.from("kv_store").delete().in("key", dead);
     if (delError) console.error("could not remove dead subscriptions:", delError.message);
   }
+  if (deadHub.length) {
+    const { error: delError } = await supabase
+      .from("hub_push_subscriptions")
+      .delete()
+      .in("endpoint", deadHub);
+    if (delError) console.error("could not remove dead hub subscriptions:", delError.message);
+  }
 
   return ok(
-    `event ${iso}/${eventId} by ${creator}: sent ${sent}, skipped ${skipped}, removed ${dead.length}`
+    `event ${iso}/${eventId} by ${creator}: sent ${sent} (hub devices ${hubTargets.length}), ` +
+      `skipped ${skipped}, deduped ${deduped}, removed ${dead.length + deadHub.length}`
   );
 });

@@ -95,7 +95,12 @@ version to a device and stop future deploys from reaching it). Sending a push is
 trigger (`notify_new_event_trigger` in `supabase-schema.sql`) fires on insert into `kv_store`, filters to
 `avail:%:__event__%` keys, and calls the `notify-event` Edge Function (`supabase/functions/notify-event/`)
 via `pg_net`, which re-reads the event (never trusts the trigger payload alone), then sends web-push to
-every `push:*` subscription row except the event's creator.
+every `push:*` subscription row except the event's creator. It also sends to devices subscribed in the
+Bitneverse hub (table `hub_push_subscriptions`, read through `hub_push_targets('mascajt')`, which
+keeps only users with access); those payloads carry absolute URLs because the hub's SW shows them.
+Someone subscribed in the hub is skipped on their `push:*` rows (matched by `userId`, else by name),
+so they are not notified twice. The creator is matched by `createdById` (events since 2026-12), else by
+name. The function is deployed with Supabase MCP `deploy_edge_function` (`verify_jwt: true`).
 
 ## Conventions worth knowing before editing
 
