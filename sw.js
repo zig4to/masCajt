@@ -36,6 +36,8 @@ self.addEventListener("push", (event) => {
   event.waitUntil(
     self.registration.showNotification(title, {
       body: payload.body || "",
+      // The event's picture, where the platform draws one (Android, desktop).
+      image: payload.image || undefined,
       icon: "./icon-192.png",
       badge: "./icon-192.png",
       // Groups repeat notifications about the same event into one line rather

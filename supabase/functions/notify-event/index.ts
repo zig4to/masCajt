@@ -207,7 +207,13 @@ Deno.serve(async (req) => {
   if (rowError) return ok(`could not re-read the event: ${rowError.message}`);
   if (!row) return ok("no such event -- ignoring");
 
-  let parsed: { createdBy?: string; createdById?: string; moveSkipNotify?: boolean };
+  let parsed: {
+    title?: string;
+    image?: string;
+    createdBy?: string;
+    createdById?: string;
+    moveSkipNotify?: boolean;
+  };
   try {
     parsed = JSON.parse(row.value ?? "{}");
   } catch {
@@ -229,7 +235,23 @@ Deno.serve(async (req) => {
   // origin instead -- "github.io", which tells nobody anything. Carrying the
   // name ourselves costs one line and reads correctly either way.
   const title = "maš Cajt?";
-  const messageBody = `${firstName} vabi na nov dogodek`;
+  // The event's name after the colon, because "vabi na nov dogodek" alone
+  // gave no reason to open it. Untitled events keep the old line.
+  const eventTitle = (parsed.title ?? "").trim();
+  const messageBody = eventTitle
+    ? `${firstName} vabi na nov dogodek: ${eventTitle}`
+    : `${firstName} vabi na nov dogodek`;
+
+  // The event's picture as the notification's large image. Stored as a path
+  // in the photo bucket (see eventImageUrl in the app); absolute addresses
+  // pass through. Only Android and desktop Chrome draw it -- iOS ignores the
+  // field -- so it is a bonus, never the only place something is said.
+  const rawImage = (parsed.image ?? "").trim();
+  const image = !rawImage
+    ? undefined
+    : /^https?:\/\//i.test(rawImage)
+    ? rawImage
+    : supabase.storage.from("arhiv").getPublicUrl(rawImage).data.publicUrl;
 
   const { data: rows, error } = await supabase
     .from("kv_store")
@@ -250,6 +272,7 @@ Deno.serve(async (req) => {
   const base = {
     title,
     body: messageBody,
+    image,
     // Per event, so a second event stacks beside the first instead of
     // replacing it. A constant tag would collapse them into one.
     tag: `event:${iso}:${eventId}`,
