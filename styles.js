@@ -1204,6 +1204,33 @@ export const styles = {
   // The profile sheet: a large avatar beside the name and e-mail, then a list
   // of rows in the style of a phone's account screen -- icon, label, current
   // value on the right, chevron -- and sign-out set apart at the bottom.
+  // Full height against the right edge, the way account panels open in most
+  // apps now. Width is capped so on a computer it stays a panel beside the
+  // calendar; on a phone it simply fills the screen.
+  profileOverlay: {
+    position: "fixed",
+    inset: 0,
+    display: "flex",
+    justifyContent: "flex-end",
+    alignItems: "stretch",
+    background: "rgba(27,46,36,0.45)",
+    zIndex: 50,
+    animation: "profileFadeIn 0.18s ease-out",
+  },
+  profileDrawer: {
+    width: "100%",
+    maxWidth: 400,
+    height: "100%",
+    overflowY: "auto",
+    overscrollBehavior: "contain",
+    background: "var(--card-bg)",
+    borderLeft: `3px solid ${GREEN}`,
+    borderRadius: "18px 0 0 18px",
+    boxShadow: "-18px 0 40px -20px rgba(20, 30, 25, 0.45)",
+    padding: "calc(18px + env(safe-area-inset-top)) 20px calc(26px + env(safe-area-inset-bottom)) 20px",
+    boxSizing: "border-box",
+    animation: "profileSlideIn 0.24s cubic-bezier(0.22, 1, 0.36, 1)",
+  },
   profileHero: {
     display: "flex",
     alignItems: "center",

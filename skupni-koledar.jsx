@@ -49,7 +49,6 @@ import {
   Mail,
   LogOut,
   KeyRound,
-  Bell,
   ShieldCheck,
   LayoutGrid,
 } from "lucide-react";
@@ -228,6 +227,23 @@ const THEME_CSS = `
     }
     .appCheck:active {
       transform: none;
+    }
+  }
+
+  /* The profile drawer sliding in from the right edge, over a dimming
+     backdrop. Keyframes, like the ones below, because they cannot be an
+     inline style. Less motion: it appears without travelling. */
+  @keyframes profileSlideIn {
+    0%   { transform: translateX(100%); }
+    100% { transform: translateX(0); }
+  }
+  @keyframes profileFadeIn {
+    0%   { opacity: 0; }
+    100% { opacity: 1; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    @keyframes profileSlideIn {
+      0%, 100% { transform: none; }
     }
   }
 
@@ -2964,7 +2980,6 @@ export default function App() {
   // Whether the "Se vidimo danes" / "Naslednji dogodek" strip steps through
   // its pages on a timer. Off by default -- it is swipeable either way.
   const [reminderRotate, setReminderRotate] = useState(false);
-  const [showSettings, setShowSettings] = useState(false);
   // The profile sheet, opened from the name at the top of the menu. The
   // password form inside it stays folded until asked for: changing it is rare
   // and two empty password fields are the first thing a glance would land on.
@@ -5495,6 +5510,17 @@ export default function App() {
     refreshPushState();
   }, [refreshPushState]);
 
+  // Escape closes the profile drawer, as it does any side panel. Up here with
+  // the other hooks: the render further down returns early while loading.
+  useEffect(() => {
+    if (!showProfile) return undefined;
+    const onKey = (e) => e.key === "Escape" && closeProfile();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+    // closeProfile only calls setters, which never change identity.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showProfile]);
+
   // One id per browser, in this device's own storage next to my-name -- the
   // subscription belongs to the device, not to whoever is signed in on it.
   async function deviceId() {
@@ -5999,7 +6025,7 @@ export default function App() {
             style={styles.menuItem(false)}
             onClick={() => {
               setMenuOpen(false);
-              setShowSettings(true);
+              setShowProfile(true);
             }}
           >
             <Settings size={14} /> Nastavitve
@@ -6365,7 +6391,7 @@ export default function App() {
       <div style={styles.appFooterNote}>
         Aplikacija je še v razvoju — hvala za razumevanje.
       </div>
-      <button style={styles.settingsButton} onClick={() => setShowSettings(true)}>
+      <button style={styles.settingsButton} onClick={() => setShowProfile(true)}>
         <Settings size={14} /> Nastavitve
       </button>
     </footer>
@@ -6409,18 +6435,13 @@ export default function App() {
     </div>
   );
 
-  const settingsModal = showSettings && (
-    <div style={styles.modalOverlay} onClick={() => setShowSettings(false)}>
-      <div style={styles.modalCard} onClick={(e) => e.stopPropagation()}>
-        <div style={styles.modalHeader}>
-          <div>
-            <div style={styles.modalEyebrow}>Nastavitve</div>
-            <div style={styles.modalTitle}>Tema</div>
-          </div>
-          <button style={styles.modalClose} onClick={() => setShowSettings(false)}>
-            Zapri
-          </button>
-        </div>
+  // Theme, motion and notifications. They used to be a sheet of their own
+  // ("Nastavitve"); now they live at the bottom of the profile drawer, so
+  // everything about you and your device is in one place.
+  const settingsSections = (
+    <>
+      <div style={styles.settingsSection}>
+        <div style={styles.modalTitle}>Tema</div>
         <p style={styles.introText}>
           Izberi videz aplikacije. Izbira se shrani za naslednjič.
         </p>
@@ -6438,6 +6459,8 @@ export default function App() {
             <Moon size={16} /> Temna
           </button>
         </div>
+
+      </div>
 
         <div style={styles.settingsSection}>
           <div style={styles.modalTitle}>Premiki</div>
@@ -6527,8 +6550,7 @@ export default function App() {
           )}
           {pushError && <p style={styles.clashText}>{pushError}</p>}
         </div>
-      </div>
-    </div>
+    </>
   );
 
   async function changePassword() {
@@ -6585,8 +6607,13 @@ export default function App() {
   const authUser = window.authUser || null;
   const accountFullName = accountName(authUser);
   const profileModal = showProfile && name && (
-    <div style={styles.modalOverlay} onClick={closeProfile}>
-      <div style={styles.modalCard} onClick={(e) => e.stopPropagation()}>
+    <div style={styles.profileOverlay} onClick={closeProfile}>
+      <div
+        style={styles.profileDrawer}
+        onClick={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-label="Profil"
+      >
         <div style={styles.modalHeader}>
           <div style={styles.modalEyebrow}>Profil</div>
           <button style={styles.modalClose} onClick={closeProfile}>
@@ -6731,32 +6758,6 @@ export default function App() {
             <p style={pwMsg.ok ? styles.profileOk : styles.clashText}>{pwMsg.text}</p>
           )}
 
-          <button
-            style={styles.profileRow}
-            onClick={() => {
-              closeProfile();
-              setShowSettings(true);
-            }}
-          >
-            <Bell size={16} style={styles.profileRowIcon} />
-            <span style={styles.profileRowLabel}>Obvestila</span>
-            <span style={styles.profileRowValue}>{PUSH_STATUS[pushState]}</span>
-            <ChevronRight size={16} style={styles.profileRowChevron(false)} />
-          </button>
-
-          <button
-            style={styles.profileRow}
-            onClick={() => {
-              closeProfile();
-              setShowSettings(true);
-            }}
-          >
-            <Settings size={16} style={styles.profileRowIcon} />
-            <span style={styles.profileRowLabel}>Nastavitve</span>
-            <span style={styles.profileRowValue}>Tema, premiki</span>
-            <ChevronRight size={16} style={styles.profileRowChevron(false)} />
-          </button>
-
           {/* Same tab: the hub is where you came from, and on a phone a new
               tab from an installed app lands in the browser instead. */}
           <a style={styles.profileRow} href={HUB_URL}>
@@ -6766,6 +6767,8 @@ export default function App() {
             <ChevronRight size={16} style={styles.profileRowChevron(false)} />
           </a>
         </div>
+
+        {settingsSections}
 
         {(authUser?.created_at || authUser?.last_sign_in_at) && (
           <div style={styles.profileMeta}>
@@ -9009,7 +9012,6 @@ export default function App() {
 
         {viewPersonModal}
         {photoLightbox}
-        {settingsModal}
         {profileModal}
         {photoNoticeModal}
         {deleteEventModal}
@@ -9434,7 +9436,6 @@ export default function App() {
 
       {viewPersonModal}
       {photoLightbox}
-      {settingsModal}
       {profileModal}
       {photoNoticeModal}
       {deleteEventModal}
