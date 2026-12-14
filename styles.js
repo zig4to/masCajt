@@ -1341,7 +1341,7 @@ export const styles = {
     fontSize: 14,
     boxSizing: "border-box",
   },
-  // Rows inside "Nastavitve": indented under it and a step smaller, so they
+  // Rows inside "Prilagodi": indented under it and a step smaller, so they
   // read as its contents rather than more rows of the main list.
   profileSubList: {
     display: "flex",

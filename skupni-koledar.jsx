@@ -6785,7 +6785,7 @@ export default function App() {
           </button>
           {themeOpen && <div style={styles.profileInline}>{themePanel}</div>}
 
-          {/* A row that opens onto further rows rather than controls: the
+          {/* "Prilagodi": a row that opens onto further rows rather than controls: the
               place for settings that are neither about you nor this device,
               starting with how the two strips move. */}
           <button
@@ -6794,7 +6794,7 @@ export default function App() {
             aria-expanded={settingsOpen}
           >
             <Settings size={16} style={styles.profileRowIcon} />
-            <span style={styles.profileRowLabel}>Nastavitve</span>
+            <span style={styles.profileRowLabel}>Prilagodi</span>
             <ChevronRight size={16} style={styles.profileRowChevron(settingsOpen)} />
           </button>
           {settingsOpen && (
