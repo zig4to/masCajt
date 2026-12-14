@@ -197,6 +197,12 @@
       // Za gumb "Odjava" v aplikaciji -- odjavi račun; onAuthStateChange v
       // auth.js nato osveži stran na prijavni zaslon.
       window.authSignOut = () => supabase.auth.signOut({ scope: "local" });
+      // Za "Spremeni geslo" v profilu. Isti račun kot v Bitneverse, zato novo
+      // geslo velja povsod. Vrže napako Supabase, ki jo profil pokaže.
+      window.authSetPassword = async (password) => {
+        const { error } = await supabase.auth.updateUser({ password });
+        if (error) throw error;
+      };
 
       // "my-name" stays on this device only (no reason to sync your own
       // name across browsers) via localStorage. Everything under the

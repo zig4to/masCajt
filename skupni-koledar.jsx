@@ -46,6 +46,12 @@ import {
   X,
   CloudLightning,
   Info,
+  Mail,
+  LogOut,
+  KeyRound,
+  Bell,
+  ShieldCheck,
+  LayoutGrid,
 } from "lucide-react";
 import {
   styles,
@@ -613,6 +619,25 @@ export function accountName(user) {
   }
   const full = normalizeName(first, last);
   return hasSurname(full) ? full : "";
+}
+
+// A timestamp from the account (created_at, last_sign_in_at) the way the
+// profile shows it: "22. 8. 2026". Empty for a missing or unreadable value
+// rather than "Invalid Date", so the row can simply be left out.
+export function formatAccountDate(value) {
+  if (!value) return "";
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return "";
+  return `${d.getDate()}. ${d.getMonth() + 1}. ${d.getFullYear()}`;
+}
+
+// What is wrong with a new password, in the words the form shows, or "" when
+// it can be sent. Six characters is Supabase's own minimum: checking it here
+// only saves a round trip to be told the same thing in English.
+export function passwordProblem(pw, again) {
+  if (!pw || pw.length < 6) return "Geslo mora imeti vsaj 6 znakov.";
+  if (pw !== again) return "Gesli se ne ujemata.";
+  return "";
 }
 
 // Keys look like "avail:2026-08-20:Ime Priimek"; everything past the second
@@ -1909,6 +1934,9 @@ const DRIFT_START_DELAY_MS = 7000;
 // particular evening needs somebody to carry is a different question, and
 // that is the per-event "Kva rabmo" list on the card itself.
 const CHECKLIST_URL = "https://zig4to.github.io/Checkliste/";
+// The hub this calendar shares its accounts with. Repo and URL kept their old
+// name (TomsStudios) on purpose; only the display name is Bitneverse.
+const HUB_URL = "https://zig4to.github.io/TomsStudios/";
 
 // Kam -- the club's "where to" app, another standalone tool reached from the
 // menu, sitting right under Checkliste.
@@ -2937,6 +2965,15 @@ export default function App() {
   // its pages on a timer. Off by default -- it is swipeable either way.
   const [reminderRotate, setReminderRotate] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  // The profile sheet, opened from the name at the top of the menu. The
+  // password form inside it stays folded until asked for: changing it is rare
+  // and two empty password fields are the first thing a glance would land on.
+  const [showProfile, setShowProfile] = useState(false);
+  const [pwOpen, setPwOpen] = useState(false);
+  const [pwDraft, setPwDraft] = useState("");
+  const [pwDraft2, setPwDraft2] = useState("");
+  const [pwBusy, setPwBusy] = useState(false);
+  const [pwMsg, setPwMsg] = useState(null); // { ok: boolean, text }
   const [menuOpen, setMenuOpen] = useState(false);
   // Whether the archive is unfolded under its button at the foot of the
   // page. It used to be a page of its own ("view"), with a back button and a
@@ -5911,9 +5948,9 @@ export default function App() {
             style={styles.menuProfile}
             onClick={() => {
               setMenuOpen(false);
-              toggleEditingName();
+              setShowProfile(true);
             }}
-            aria-label="Uredi ime"
+            aria-label="Profil"
           >
             <span
               className={chipDecoration(name)}
@@ -5922,7 +5959,7 @@ export default function App() {
               {initials(name)}
             </span>
             <span style={styles.menuProfileName}>{name}</span>
-            <Pencil size={13} style={styles.menuProfilePencil} />
+            <ChevronRight size={14} style={styles.menuProfilePencil} />
           </button>
           <div style={styles.menuDivider} />
           <button style={styles.menuItem(false)} onClick={openArchiveFromMenu}>
@@ -6490,6 +6527,260 @@ export default function App() {
           )}
           {pushError && <p style={styles.clashText}>{pushError}</p>}
         </div>
+      </div>
+    </div>
+  );
+
+  async function changePassword() {
+    const problem = passwordProblem(pwDraft, pwDraft2);
+    if (problem) {
+      setPwMsg({ ok: false, text: problem });
+      return;
+    }
+    if (!window.authSetPassword) return;
+    setPwBusy(true);
+    setPwMsg(null);
+    try {
+      await window.authSetPassword(pwDraft);
+      setPwDraft("");
+      setPwDraft2("");
+      setPwOpen(false);
+      setPwMsg({ ok: true, text: "Geslo je spremenjeno. Velja tudi v Bitneverse." });
+    } catch (e) {
+      // Supabase answers in English and sometimes says only "same password";
+      // that one is common enough to deserve Slovenian.
+      const raw = e?.message || String(e);
+      setPwMsg({
+        ok: false,
+        text: /different from the old/i.test(raw)
+          ? "Novo geslo mora biti drugačno od starega."
+          : `Geslo ni spremenjeno: ${raw}`,
+      });
+    } finally {
+      setPwBusy(false);
+    }
+  }
+
+  function closeProfile() {
+    setShowProfile(false);
+    setEditingName(false);
+    setDuplicateName(null);
+    setPwOpen(false);
+    setPwDraft("");
+    setPwDraft2("");
+    setPwMsg(null);
+  }
+
+  // Everything about the account in one sheet, opened from the name in the
+  // menu -- the way a phone app keeps "you" behind your own picture. It reads
+  // window.authUser at render time, which submitName keeps current, so a
+  // renamed account shows its new name here without reopening.
+  const PUSH_STATUS = {
+    on: "Vklopljena na tej napravi",
+    off: "Izklopljena",
+    blocked: "Blokirana v brskalniku",
+    "needs-install": "Najprej dodaj na domači zaslon",
+    unsupported: "Ta brskalnik jih ne podpira",
+  };
+  const authUser = window.authUser || null;
+  const accountFullName = accountName(authUser);
+  const profileModal = showProfile && name && (
+    <div style={styles.modalOverlay} onClick={closeProfile}>
+      <div style={styles.modalCard} onClick={(e) => e.stopPropagation()}>
+        <div style={styles.modalHeader}>
+          <div style={styles.modalEyebrow}>Profil</div>
+          <button style={styles.modalClose} onClick={closeProfile}>
+            Zapri
+          </button>
+        </div>
+
+        <div style={styles.profileHero}>
+          <span
+            className={chipDecoration(name)}
+            style={styles.profileAvatar(personColors[name] || GREEN)}
+          >
+            {initials(name)}
+          </span>
+          <div style={styles.profileHeroText}>
+            <div style={styles.profileName}>{name}</div>
+            {authUser?.email && (
+              <div style={styles.profileEmail}>
+                <Mail size={13} /> {authUser.email}
+              </div>
+            )}
+            {isAdmin && (
+              <span style={styles.profileBadge}>
+                <ShieldCheck size={12} /> Admin
+              </span>
+            )}
+          </div>
+        </div>
+
+        {/* The calendar name is the device's my-name when there is one, and
+            that wins over the account (see accountName). Saying so when they
+            differ explains why the hub greets you by another name. */}
+        {accountFullName && accountFullName !== name && (
+          <p style={styles.profileNote}>
+            V računu si zapisan kot «{accountFullName}», v koledarju pa kot
+            «{name}».
+          </p>
+        )}
+
+        <div style={styles.profileList}>
+          <button
+            style={styles.profileRow}
+            onClick={toggleEditingName}
+            aria-expanded={editingName}
+          >
+            <Pencil size={16} style={styles.profileRowIcon} />
+            <span style={styles.profileRowLabel}>Uredi ime</span>
+            <ChevronRight size={16} style={styles.profileRowChevron(editingName)} />
+          </button>
+          {/* Its own compact form rather than nameEditRow: that one is laid
+              out for the page (side margins, a green frame) and carries its
+              own Odjava, which here sits at the bottom already. Same drafts
+              and the same submitName, so the clash check is shared. */}
+          {editingName && (
+            <div style={styles.profileInline}>
+              <input
+                autoFocus
+                style={styles.profileInput}
+                placeholder="Ime"
+                value={firstDraft}
+                onChange={(e) => setFirstDraft(e.target.value)}
+                onKeyDown={(e) => e.key === "Enter" && submitName(firstDraft, lastDraft)}
+              />
+              <input
+                style={styles.profileInput}
+                placeholder="Priimek"
+                value={lastDraft}
+                onChange={(e) => setLastDraft(e.target.value)}
+                onKeyDown={(e) => e.key === "Enter" && submitName(firstDraft, lastDraft)}
+              />
+              <button
+                style={styles.smallButton}
+                disabled={!firstDraft.trim() || !lastDraft.trim() || checkingName}
+                onClick={() => submitName(firstDraft, lastDraft)}
+              >
+                Shrani ime
+              </button>
+              {duplicateName && !needsSurname && (
+                <div style={styles.profileClash}>
+                  <span style={styles.clashText}>
+                    «{duplicateName}» je že v koledarju.
+                  </span>
+                  <button
+                    style={styles.smallButton}
+                    onClick={() => commitName(duplicateName)}
+                  >
+                    To sem jaz
+                  </button>
+                  <button
+                    style={styles.smallButtonGhost}
+                    onClick={() => setDuplicateName(null)}
+                  >
+                    Nekdo drug sem
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          <button
+            style={styles.profileRow}
+            onClick={() => {
+              setPwOpen((open) => !open);
+              setPwMsg(null);
+            }}
+            aria-expanded={pwOpen}
+          >
+            <KeyRound size={16} style={styles.profileRowIcon} />
+            <span style={styles.profileRowLabel}>Spremeni geslo</span>
+            <ChevronRight size={16} style={styles.profileRowChevron(pwOpen)} />
+          </button>
+          {pwOpen && (
+            <div style={styles.profileInline}>
+              <input
+                type="password"
+                autoComplete="new-password"
+                autoFocus
+                style={styles.profileInput}
+                placeholder="Novo geslo"
+                value={pwDraft}
+                onChange={(e) => setPwDraft(e.target.value)}
+              />
+              <input
+                type="password"
+                autoComplete="new-password"
+                style={styles.profileInput}
+                placeholder="Ponovi geslo"
+                value={pwDraft2}
+                onChange={(e) => setPwDraft2(e.target.value)}
+                onKeyDown={(e) => e.key === "Enter" && changePassword()}
+              />
+              <button
+                style={styles.smallButton}
+                disabled={pwBusy || !pwDraft}
+                onClick={changePassword}
+              >
+                {pwBusy ? "Shranjujem …" : "Shrani geslo"}
+              </button>
+            </div>
+          )}
+          {pwMsg && (
+            <p style={pwMsg.ok ? styles.profileOk : styles.clashText}>{pwMsg.text}</p>
+          )}
+
+          <button
+            style={styles.profileRow}
+            onClick={() => {
+              closeProfile();
+              setShowSettings(true);
+            }}
+          >
+            <Bell size={16} style={styles.profileRowIcon} />
+            <span style={styles.profileRowLabel}>Obvestila</span>
+            <span style={styles.profileRowValue}>{PUSH_STATUS[pushState]}</span>
+            <ChevronRight size={16} style={styles.profileRowChevron(false)} />
+          </button>
+
+          <button
+            style={styles.profileRow}
+            onClick={() => {
+              closeProfile();
+              setShowSettings(true);
+            }}
+          >
+            <Settings size={16} style={styles.profileRowIcon} />
+            <span style={styles.profileRowLabel}>Nastavitve</span>
+            <span style={styles.profileRowValue}>Tema, premiki</span>
+            <ChevronRight size={16} style={styles.profileRowChevron(false)} />
+          </button>
+
+          {/* Same tab: the hub is where you came from, and on a phone a new
+              tab from an installed app lands in the browser instead. */}
+          <a style={styles.profileRow} href={HUB_URL}>
+            <LayoutGrid size={16} style={styles.profileRowIcon} />
+            <span style={styles.profileRowLabel}>Bitneverse</span>
+            <span style={styles.profileRowValue}>Vse aplikacije</span>
+            <ChevronRight size={16} style={styles.profileRowChevron(false)} />
+          </a>
+        </div>
+
+        {(authUser?.created_at || authUser?.last_sign_in_at) && (
+          <div style={styles.profileMeta}>
+            {formatAccountDate(authUser.created_at) && (
+              <span>Račun od {formatAccountDate(authUser.created_at)}</span>
+            )}
+            {formatAccountDate(authUser.last_sign_in_at) && (
+              <span>Zadnja prijava {formatAccountDate(authUser.last_sign_in_at)}</span>
+            )}
+          </div>
+        )}
+
+        <button style={styles.profileLogout} onClick={logout}>
+          <LogOut size={16} /> Odjava
+        </button>
       </div>
     </div>
   );
@@ -8434,8 +8725,8 @@ export default function App() {
           {/* Above the event strip, not below it: the form belongs to the
               greeting the pencil sits in, and opening it under a strip that is
               itself sliding every 6s put it somewhere the eye had just left. */}
-          {nameEditRow}
-          {nameClashRow}
+          {!showProfile && nameEditRow}
+          {!showProfile && nameClashRow}
 
           {recentEventsRow}
 
@@ -8719,6 +9010,7 @@ export default function App() {
         {viewPersonModal}
         {photoLightbox}
         {settingsModal}
+        {profileModal}
         {photoNoticeModal}
         {deleteEventModal}
         {shareImageSnapshot}
@@ -9085,8 +9377,8 @@ export default function App() {
       {/* Above the event strip, not below it: the form belongs to the
           greeting the pencil sits in, and opening it under a strip that is
           itself sliding every 6s put it somewhere the eye had just left. */}
-      {nameEditRow}
-      {nameClashRow}
+      {!showProfile && nameEditRow}
+      {!showProfile && nameClashRow}
 
       {recentEventsRow}
 
@@ -9143,6 +9435,7 @@ export default function App() {
       {viewPersonModal}
       {photoLightbox}
       {settingsModal}
+      {profileModal}
       {photoNoticeModal}
       {deleteEventModal}
       {shareImageSnapshot}

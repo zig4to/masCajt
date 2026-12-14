@@ -604,3 +604,17 @@ test("decodeEvent: createdById, and empty on events saved before it existed", ()
   );
   assert.equal(m.decodeEvent(JSON.stringify({ title: "Pivo", createdBy: "Žiga" }), "1").createdById, "");
 });
+
+test("formatAccountDate: Slovenian short date, empty for missing or bad input", () => {
+  assert.equal(m.formatAccountDate("2026-08-22T16:23:47Z"), "22. 8. 2026");
+  assert.equal(m.formatAccountDate(""), "");
+  assert.equal(m.formatAccountDate(null), "");
+  assert.equal(m.formatAccountDate("not a date"), "");
+});
+
+test("passwordProblem: length first, then match", () => {
+  assert.equal(m.passwordProblem("", ""), "Geslo mora imeti vsaj 6 znakov.");
+  assert.equal(m.passwordProblem("abc12", "abc12"), "Geslo mora imeti vsaj 6 znakov.");
+  assert.equal(m.passwordProblem("abc123", "abc124"), "Gesli se ne ujemata.");
+  assert.equal(m.passwordProblem("abc123", "abc123"), "");
+});
